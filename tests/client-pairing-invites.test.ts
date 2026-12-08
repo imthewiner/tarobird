@@ -17,6 +17,19 @@ describe("strict invitations with route-only legacy QR compatibility", () => {
     expect(parsePairingLink(old)).toEqual(base);
     expect(parsePairingLink(hostPairingLink(key, base.routes, invite))).toEqual({ ...base, invite });
   });
+  it("parses a valid link without depending on the platform URL parser for the custom scheme", () => {
+    // Android WebViews can reject `tarocub://pair` or place `//pair` in pathname
+    // under new URL(). Parsing the fixed prefix as text keeps mobile and desktop
+    // readers consistent for the exact string pairingLink() emits.
+    const link = pairingLink({ ...base, invite });
+    expect(parsePairingLink(link)).toEqual({ ...base, invite });
+    expect(parsePairingLink(link.replace("tarocub://pair?", "TAROCUB://PAIR?"))).toEqual({ ...base, invite });
+    for (const bad of [
+      link.replace("tarocub://pair?", "tarocub://evil?"),
+      link.replace("tarocub://pair?", "tarocub://pair/x?"),
+      "not a pairing link",
+    ]) expect(() => parsePairingLink(bad)).toThrow("这不是 TaroBird 配对码");
+  });
   it("rejects ambiguous query parameters and invitation injection into approval codes", () => {
     const link = pairingLink({ ...base, invite });
     for (const bad of [link + "&invite=" + invite, link + "&data=%7B%7D", link + "&extra=x", link.replace(invite, "short"), link + "#fragment"]) expect(() => parsePairingLink(bad)).toThrow();

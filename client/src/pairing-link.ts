@@ -148,15 +148,22 @@ export function pairingLink(payload: PairingPayload): string {
 
 export function parsePairingLink(value: string): PairingPayload {
   if (value.length > MAX_PAIRING_LINK_LENGTH) throw new Error(t("配对二维码无效"));
-  let url: URL;
-  try { url = new URL(value.trim()); }
-  catch { throw new Error(t("这不是 TaroBird 配对码")); }
-  if (url.protocol !== "tarocub:" || url.hostname !== "pair" || url.pathname || url.hash || url.username || url.password || url.port) throw new Error(t("这不是 TaroBird 配对码"));
+  // Some Android WebViews parse the non-standard `tarocub:` scheme differently
+  // from desktop engines: new URL() can throw on a valid link or mis-place
+  // `//pair` into pathname, which made valid codes fail with "不是配对码".
+  // Validate the fixed prefix as text (lowercased, as new URL() did) and read
+  // the query with URLSearchParams, which behaves consistently everywhere.
+  const trimmed = value.trim();
+  const prefix = "tarocub://pair?";
+  if (trimmed.slice(0, prefix.length).toLowerCase() !== prefix) throw new Error(t("这不是 TaroBird 配对码"));
+  const query = trimmed.slice(prefix.length);
+  if (query.includes("#")) throw new Error(t("这不是 TaroBird 配对码"));
+  const params = new URLSearchParams(query);
   try {
-    if ([...url.searchParams.keys()].some(key => key !== "data" && key !== "invite") || url.searchParams.getAll("data").length !== 1 || url.searchParams.getAll("invite").length > 1) throw new Error("invalid_pairing_query");
-    const parsedJson: unknown = JSON.parse(url.searchParams.get("data") ?? "{}");
+    if ([...params.keys()].some(key => key !== "data" && key !== "invite") || params.getAll("data").length !== 1 || params.getAll("invite").length > 1) throw new Error("invalid_pairing_query");
+    const parsedJson: unknown = JSON.parse(params.get("data") ?? "{}");
     const isV2 = typeof parsedJson === "object" && parsedJson !== null && (parsedJson as { v?: unknown }).v === 2;
-    const invite = url.searchParams.get("invite");
+    const invite = params.get("invite");
     if (isV2) {
       const v2 = connectV2Schema.parse(parsedJson);
       const routes = v2.routes.map((r): Route => ({

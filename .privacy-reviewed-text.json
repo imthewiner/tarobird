@@ -1595,9 +1595,9 @@
     },
     {
       "path": "tests/client-pairing-invites.test.ts",
-      "sha256": "4ea50725cdc88dc4980efc6366c6de02a5212135641e498d080d3d70e22cfd92",
+      "sha256": "5e21538e06056dcd58d300c29039fb5307400ca1d84d9975eab39672e5cfb48c",
       "reviewer": "codex",
-      "note": "Reviewed synthetic test identities, addresses and negative-case data; no owner deployment or contact information.",
+      "note": "Reviewed synthetic test identities and addresses; re-reviewed after adding the WebView parsing regression test. No owner deployment or contact information.",
       "findings": [
         {
           "kind": "non-example-public-ip",
