@@ -1,0 +1,18 @@
+/* Task board targets in the composer: the `@` menu groups devices and projects,
+ * and a picked target becomes a removable chip above the input. */
+.task-mention-heading{margin:4px 6px 2px;font-size:11px;letter-spacing:.04em;color:var(--muted);text-transform:uppercase}
+.task-mention-heading:first-child{margin-top:2px}
+.command-menu .task-mention-item{justify-content:space-between;gap:12px}
+.command-menu .task-mention-item strong{min-width:0;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.command-menu .task-mention-item span{flex:0 0 auto;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task-dispatch-chip{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 12px;background:var(--surface);font-size:12px;border-radius:7px 7px 0 0;color:var(--grey)}
+.task-dispatch-chip strong{color:var(--text);font-weight:500}
+.task-dispatch-chip .task-dispatch-target{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--border);border-radius:5px;padding:2px 4px 2px 6px;font-size:11px}
+.task-dispatch-chip .task-dispatch-target button{display:inline-flex;padding:1px}
+.task-dispatch-chip .task-dispatch-clear{margin-left:auto;display:inline-flex;padding:2px}
+.task-dispatch-notice{padding:6px 12px;font-size:12px;color:var(--green, #1a7f37);background:var(--surface);border-radius:7px 7px 0 0}
+.task-provider-settings{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
+.task-provider-settings label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
+.task-provider-settings input{width:100%}
+.task-provider-status{margin-top:6px;font-size:12px;color:var(--muted)}
+.task-provider-status.is-error{color:var(--red)}

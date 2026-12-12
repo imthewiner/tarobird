@@ -39,6 +39,7 @@ import "./motion.css";
 import "./porcelain-details.css";
 import "./desktop-window-chrome.css";
 import "./ios-adaptive.css";
+import "./task-dispatch.css";
 
 // Loading and pairing screens follow the system language until saved preferences load.
 setLocale("system");

@@ -8,6 +8,7 @@ import { EngineQuota } from "./EngineQuota.js";
 import { engineQuotaPageVisible, startingSettingsSection } from "./engine-quota-feature.js";
 import { EngineSettings } from "./EngineSettings.js";
 import { WidgetSettings } from "./WidgetSettings.js";
+import { TaskProviderSettings } from "./TaskProviderSettings.js";
 import { GoogleDocsSettings } from "./GoogleDocsSettings.js";
 import { VoiceSettings } from "./VoiceSettings.js";
 import { timeoutSignal } from "./abort-signals.js";
@@ -36,6 +37,7 @@ import { useSettingsPageViewport } from "./SettingsPageHeader.js";
 import { PersonalAvatarEditor } from "./Avatar.js";
 import { DesktopUpdates } from "./DesktopUpdates.js";
 import { AndroidUpdates } from "./AndroidUpdates.js";
+import { ClientAssetsUpdates } from "./ClientAssetsUpdates.js";
 import { MobileLockSettings } from "./MobileLock.js";
 import { NotificationSettings, DesktopPreferences } from "./NotificationSettings.js";
 import { PendingPairings } from "./PendingPairings.js";
@@ -533,6 +535,7 @@ export function PreferencesPanel({ connection, preferences, update, close, forge
           <p id="global-model-changes-note" className="settings-note muted">{t("关闭（默认）时，在对话中修改模型或思考强度仅影响当前对话；开启后，修改模型或思考强度会同步更新该 Bot 默认值并应用到该 Bot 的所有对话（按字段独立生效）。仅切换此开关不会修改已有设置。")}</p>
           {state.dispatchAvailable && <><div className="settings-group"><div className="settings-row"><span id="ticket-conversations-setting">{t("在列表里显示工单对话")}</span><button type="button" className="model-brand-toggle" role="switch" aria-labelledby="ticket-conversations-setting" aria-describedby="ticket-conversations-note" aria-checked={preferences.showTicketConversations === true} onClick={() => update({ ...preferences, showTicketConversations: preferences.showTicketConversations !== true })}><span className="model-brand-toggle-track" aria-hidden="true"/></button></div></div>
           <p id="ticket-conversations-note" className="settings-note muted">{t("在接收主机开启此选项，然后从会话列表打开同名工单，在互动卡片上处理审批或回答问题。")}</p></>}
+          {state.taskProvidersAvailable && state.user?.role === "owner" && <><SettingsGroupHeading scope="host">{t("任务源")}</SettingsGroupHeading><TaskProviderSettings connection={connection} online={state.status === "online"}/></>}
           <SettingsGroupHeading scope="device">{t("外观")}</SettingsGroupHeading>
           <div className="settings-group">
             {preferences.palette === "cli" ? <div className="settings-row"><span>{t("主题")}</span><span>{t("深色")}</span></div> : <div className="settings-row"><label htmlFor="theme">{t("主题")}</label><select id="theme" value={preferences.theme} onChange={(e) => update({ ...preferences, theme: e.target.value as Preferences["theme"] })}><option value="system">{t("跟随系统")}</option><option value="light">{t("浅色")}</option><option value="dark">{t("深色")}</option></select></div>}
@@ -567,7 +570,7 @@ export function PreferencesPanel({ connection, preferences, update, close, forge
               </div>}
             </div>)}
           </fieldset>
-          <DesktopPreferences/><DesktopUpdates visible={section === "general" && (!phone || !overview)}/><AndroidUpdates/>
+          <DesktopPreferences/><DesktopUpdates visible={section === "general" && (!phone || !overview)}/><AndroidUpdates/><ClientAssetsUpdates/>
           <SettingsGroupHeading scope="device">{t("扩展与插件")}</SettingsGroupHeading>
           <div className="settings-group">
             <div className="settings-row">

@@ -41,6 +41,8 @@ import { HubCustomAgents } from "./custom-agents.js";
 import { customAgentDeleteInputSchema, customAgentProbeInputSchema, customAgentSaveInputSchema } from "../client-protocol/custom-agents.js";
 import { engineSettingsUpdateSchema } from "../client-protocol/engine-settings.js";
 import { HubWidgetSettings } from "./widget-settings.js";
+import { HubTaskProviders } from "./task-providers.js";
+import { taskDispatchInputSchema, taskProviderSettingsUpdateSchema } from "../client-protocol/task-providers.js";
 import { automaticBackupSummary, readBackupSettings, updateBackupSettings } from "./backup-settings.js";
 import { backupSettingsUpdateSchema } from "../client-protocol/backup-settings.js";
 import { HubSideSessions } from "./side-sessions.js";
@@ -232,6 +234,7 @@ export class HubServer {
   readonly engineSettings: HubEngineSettings;
   readonly customAgents: HubCustomAgents;
   readonly widgetSettings: HubWidgetSettings;
+  readonly taskProviders: HubTaskProviders;
   private readonly sideSessions: HubSideSessions;
   readonly voiceSettings: HubVoiceSettings;
   readonly asrSetup: QwenAsrSetup;
@@ -469,6 +472,7 @@ export class HubServer {
     this.engineSettings = new HubEngineSettings(options.stateDir, () => options.managedBots?.env ?? process.env);
     this.customAgents = new HubCustomAgents(options.stateDir, () => this.engineSettings.environment());
     this.widgetSettings = new HubWidgetSettings(options.stateDir);
+    this.taskProviders = new HubTaskProviders(options.stateDir);
     this.sideSessions = new HubSideSessions(store, auth, (botId, method, params, timeout) => this.callBot(botId, method, params, timeout), botId => this.bots.get(botId)?.audioRecording ?? false);
     this.disposers.push(() => this.sideSessions.dispose());
     this.voiceSettings = options.voiceSettings ?? new HubVoiceSettings(options.stateDir);
@@ -2931,6 +2935,28 @@ export class HubServer {
           await reply(200, { deleted: true }); return;
         }
         throw new HubError("method_not_allowed", 405);
+      }
+      if (route === "/api/task-providers") {
+        if (req.method !== "GET") throw new HubError("method_not_allowed", 405);
+        await requireOwner();
+        const refreshParam = url.searchParams.get("refresh");
+        if ([...url.searchParams.keys()].some((key) => key !== "refresh") || (refreshParam !== null && refreshParam !== "0" && refreshParam !== "1")) {
+          throw new HubError("invalid_query", 400);
+        }
+        await reply(200, await this.taskProviders.catalog(refreshParam === "1")); return;
+      }
+      if (route === "/api/task-providers/settings") {
+        if (req.method === "GET") { await requireOwner(); await reply(200, await this.taskProviders.settings()); return; }
+        if (req.method !== "PUT") throw new HubError("method_not_allowed", 405);
+        await requireOwner();
+        const update = taskProviderSettingsUpdateSchema.parse(await this.jsonBody(req, 64 * 1024));
+        await reply(200, await this.taskProviders.update(update)); return;
+      }
+      if (route === "/api/task-providers/dispatch") {
+        if (req.method !== "POST") throw new HubError("method_not_allowed", 405);
+        await requireOwner();
+        const input = taskDispatchInputSchema.parse(await this.jsonBody(req, 128 * 1024));
+        await reply(200, await this.taskProviders.dispatch(input)); return;
       }
       if (route === "/api/plugins/local-file-proof") {
         if (req.method !== "POST") throw new HubError("method_not_allowed", 405);
