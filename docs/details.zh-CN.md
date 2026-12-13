@@ -195,7 +195,7 @@ CLI 支持 Bot 管理、设备配对与撤销、私有组网、状态/日志/诊
 <details>
 <summary><b>安装并启动一台新的无界面主机</b></summary>
 
-准备 Node.js 22.12 或以上（建议官方 Node 24），并在同一系统账户下配置至少一种 [AI 引擎 CLI](../README.zh-CN.md#支持的引擎)。macOS 安装后台服务还需 Xcode Command Line Tools 检查运行时（用 `xcode-select -p` 检查是否可用）。从 [Releases](https://github.com/cloveric/tarobird/releases) 下载对应版本的独立 CLI 压缩包，在下载目录执行以下命令，并将 `VERSION` 替换为文件名中的实际版本：
+准备 Node.js 22.12 或以上（建议官方 Node 24），并在同一系统账户下配置至少一种 [AI 引擎 CLI](../README.zh-CN.md#支持的引擎)。macOS 安装后台服务还需 Xcode Command Line Tools 检查运行时（用 `xcode-select -p` 检查是否可用）。从 [Releases](https://github.com/imthewiner/tarobird/releases) 下载对应版本的独立 CLI 压缩包，在下载目录执行以下命令，并将 `VERSION` 替换为文件名中的实际版本：
 
 ```sh
 npm install -g ./tarobird-VERSION.tgz
@@ -304,7 +304,7 @@ flowchart LR
 
 ## 已有安装如何升级
 
-**从 1.1.0 起，App 与内置/独立 CLI 采用统一产品版本号**，见[版本规则](versioning.md)。当前安装包在 [Releases](https://github.com/cloveric/tarobird/releases)。仍指向历史仓库的旧客户端需手动升级一次，见[迁库说明](repository-migration.md)。Android 1.1.1 及以前版本还需手动下载一次 TaroBird 命名的 APK，使用原签名覆盖安装，无需卸载旧 App。手机通知还需要主机发送配置、系统权限和设备注册。更新手机不会替远程主机升级。Mac（1.0.85 起）、Windows（1.0.86 起）与 Android（1.0.89 起）均支持登录 GitHub 后在 App 内安装签名更新；更早版本需先手动升级一次。发布安装包本身不会重启已安装的程序。
+**从 1.1.0 起，App 与内置/独立 CLI 采用统一产品版本号**，见[版本规则](versioning.md)。当前安装包在 [Releases](https://github.com/imthewiner/tarobird/releases)。仍指向历史仓库的旧客户端需手动升级一次，见[迁库说明](repository-migration.md)。Android 1.1.1 及以前版本还需手动下载一次 TaroBird 命名的 APK，使用原签名覆盖安装，无需卸载旧 App。手机通知还需要主机发送配置、系统权限和设备注册。更新手机不会替远程主机升级。Mac（1.0.85 起）、Windows（1.0.86 起）与 Android（1.0.89 起）均支持登录 GitHub 后在 App 内安装签名更新；更早版本需先手动升级一次。发布安装包本身不会重启已安装的程序。
 
 | 现有安装 | 升级方式 |
 | :--- | :--- |
@@ -321,7 +321,7 @@ flowchart LR
 源码开发使用 Node.js 24（`.nvmrc`）和 npm。发布 CLI 的较宽 Node 范围是兼容下限，不是客户端构建要求。还需仓库访问权限，以及 Bot 主机上已登录的 AI CLI。
 
 ```sh
-git clone https://github.com/cloveric/tarobird.git
+git clone https://github.com/imthewiner/tarobird.git
 cd tarobot
 npm ci
 npm ci --prefix client
@@ -358,10 +358,10 @@ node dist/src/index.js hub devices approve '<屏幕上的配对码>' --state-dir
 
 ## 开发状态
 
-当前下载、英文发版说明和各平台验证范围见 [Releases](https://github.com/cloveric/tarobird/releases) 与[发版验证记录](releases/)。请查看对应版本的记录：源码测试、签名安装包、商店处理和真机验收分别记录，历史验证不代表新安装包通过。[验收门槛](client/acceptance-gates.md)
+当前下载、英文发版说明和各平台验证范围见 [Releases](https://github.com/imthewiner/tarobird/releases) 与[发版验证记录](releases/)。请查看对应版本的记录：源码测试、签名安装包、商店处理和真机验收分别记录，历史验证不代表新安装包通过。[验收门槛](client/acceptance-gates.md)
 
 ## 名称与兼容
 
-产品名称为 **TaroBird**，当前仓库为 `cloveric/tarobird`，新安装包使用 TaroBird 名称。新的附件工作副本、生成输出使用 `.tarobot-files` / `.tarobot-out`，共享配置使用 `bot.env` 等中性名称；旧路径、会话标识和存量数据继续兼容。原生应用 ID、URL scheme、钥匙串和已有状态目录保留 `tarocub` 等兼容标识，改显示名称不等于迁移数据。现有存储协议字段保留兼容标识；用户自行选择的外部集成仍使用其真实平台名称。[命名与兼容约定](neutral-naming.md)。
+产品名称为 **TaroBird**，当前仓库为 `imthewiner/tarobird`，新安装包使用 TaroBird 名称。新的附件工作副本、生成输出使用 `.tarobot-files` / `.tarobot-out`，共享配置使用 `bot.env` 等中性名称；旧路径、会话标识和存量数据继续兼容。原生应用 ID、URL scheme、钥匙串和已有状态目录保留 `tarocub` 等兼容标识，改显示名称不等于迁移数据。现有存储协议字段保留兼容标识；用户自行选择的外部集成仍使用其真实平台名称。[命名与兼容约定](neutral-naming.md)。
 
 凭据、聊天数据库、私有附件和原始本地验收数据不进入源码仓库。安装包通过 Release 资产分发；仓库包含选定的演示图片和脱敏验证摘要。

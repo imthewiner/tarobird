@@ -195,7 +195,7 @@ The CLI provides Bot management, device pairing/revocation, private-network memb
 <details>
 <summary><b>Install and start a new headless host</b></summary>
 
-Install Node.js 22.12 or later (official Node 24 recommended), and prepare at least one [AI engine CLI](../README.md#supported-engines) under the same system account. On macOS, service installation also needs Xcode Command Line Tools for runtime verification (`xcode-select -p` checks availability). Download the matching standalone CLI archive from [Releases](https://github.com/cloveric/tarobird/releases), then run from its directory, replacing `VERSION` with the version in the actual filename:
+Install Node.js 22.12 or later (official Node 24 recommended), and prepare at least one [AI engine CLI](../README.md#supported-engines) under the same system account. On macOS, service installation also needs Xcode Command Line Tools for runtime verification (`xcode-select -p` checks availability). Download the matching standalone CLI archive from [Releases](https://github.com/imthewiner/tarobird/releases), then run from its directory, replacing `VERSION` with the version in the actual filename:
 
 ```sh
 npm install -g ./tarobird-VERSION.tgz
@@ -304,7 +304,7 @@ VPS routes need no VPN on the phone. For each host, a device can keep one direct
 
 ## Updating an existing installation
 
-**App and bundled/standalone CLI use the same product version from 1.1.0.** See [versioning](versioning.md). Current packages are in [Releases](https://github.com/cloveric/tarobird/releases). Clients still using the historical repository need a one-time manual upgrade; see [migration](repository-migration.md). Android through 1.1.1 also needs one manual download of the TaroBird-named APK, installed over the existing App with the same signing key; do not uninstall it. Phone delivery also requires a configured host, system permission and device registration. Updating a phone does not upgrade a remote host. Mac (from 1.0.85), Windows (from 1.0.86) and Android (from 1.0.89) install signed in-app updates after GitHub sign-in; earlier versions need one manual upgrade first. Publishing a package does not restart installed software.
+**App and bundled/standalone CLI use the same product version from 1.1.0.** See [versioning](versioning.md). Current packages are in [Releases](https://github.com/imthewiner/tarobird/releases). Clients still using the historical repository need a one-time manual upgrade; see [migration](repository-migration.md). Android through 1.1.1 also needs one manual download of the TaroBird-named APK, installed over the existing App with the same signing key; do not uninstall it. Phone delivery also requires a configured host, system permission and device registration. Updating a phone does not upgrade a remote host. Mac (from 1.0.85), Windows (from 1.0.86) and Android (from 1.0.89) install signed in-app updates after GitHub sign-in; earlier versions need one manual upgrade first. Publishing a package does not restart installed software.
 
 | Installation | Update path |
 | :--- | :--- |
@@ -321,7 +321,7 @@ Installing a new CLI command does **not** switch an already frozen background ru
 Source development targets Node.js 24 (`.nvmrc`) and npm. The published CLI's broader Node range is a compatibility floor, not the client build requirement. You also need repository access and an authenticated AI CLI on the Bot host.
 
 ```sh
-git clone https://github.com/cloveric/tarobird.git
+git clone https://github.com/imthewiner/tarobird.git
 cd tarobot
 npm ci
 npm ci --prefix client
@@ -358,10 +358,10 @@ The standalone host includes the shared client, Hub, Gateway, engine helpers and
 
 ## Project status
 
-Current downloads, English release notes and platform-specific validation are recorded in [Releases](https://github.com/cloveric/tarobird/releases) and the [release verification records](releases/). Check the record for the exact version: source tests, signed packages, store processing and physical-device acceptance are separate evidence. Historical validation does not certify a newer package. [Acceptance gates](client/acceptance-gates.md)
+Current downloads, English release notes and platform-specific validation are recorded in [Releases](https://github.com/imthewiner/tarobird/releases) and the [release verification records](releases/). Check the record for the exact version: source tests, signed packages, store processing and physical-device acceptance are separate evidence. Historical validation does not certify a newer package. [Acceptance gates](client/acceptance-gates.md)
 
 ## Naming and compatibility
 
-**TaroBird** is the product; the active repository is `cloveric/tarobird`. New installers use TaroBird names. New working attachments and generated files use `.tarobot-files` / `.tarobot-out`; shared configuration uses neutral names such as `bot.env`. Existing paths, session IDs and stored data remain readable. Native bundle IDs, URL schemes, keychain entries and existing state roots retain compatibility names such as `tarocub`; changing their labels is not a data migration. Existing persisted protocol fields keep their compatible identifiers; owner-selected external integrations retain their actual platform names. [Naming contract](neutral-naming.md).
+**TaroBird** is the product; the active repository is `imthewiner/tarobird`. New installers use TaroBird names. New working attachments and generated files use `.tarobot-files` / `.tarobot-out`; shared configuration uses neutral names such as `bot.env`. Existing paths, session IDs and stored data remain readable. Native bundle IDs, URL schemes, keychain entries and existing state roots retain compatibility names such as `tarocub`; changing their labels is not a data migration. Existing persisted protocol fields keep their compatible identifiers; owner-selected external integrations retain their actual platform names. [Naming contract](neutral-naming.md).
 
 Credentials, chat databases, private attachments and raw local acceptance data stay out of source control. Release installers are published as release assets; curated demo images and sanitized verification summaries are included in the repository.

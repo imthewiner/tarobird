@@ -4,7 +4,7 @@
 
 This is a source-build guide. Desktop and mobile are the product interfaces;
 the loopback browser below is a convenient way to check a development Hub before
-opening the native App. For ready-to-install packages, use [Releases](https://github.com/cloveric/tarobird/releases). See [migration and upgrade boundaries](repository-migration.md). To run without a desktop window, see the [host CLI guide](host-cli.md).
+opening the native App. For ready-to-install packages, use [Releases](https://github.com/imthewiner/tarobird/releases). See [migration and upgrade boundaries](repository-migration.md). To run without a desktop window, see the [host CLI guide](host-cli.md).
 For a phone outside your LAN, use [Agent-assisted or manual remote setup](client/remote-access.en.md).
 
 ## 1. Prepare the host
@@ -22,7 +22,7 @@ SDK and JDK; iOS needs macOS and full Xcode.
 ## 2. Build the Hub and client
 
 ```sh
-git clone https://github.com/cloveric/tarobird.git
+git clone https://github.com/imthewiner/tarobird.git
 cd tarobot
 npm ci
 npm ci --prefix client

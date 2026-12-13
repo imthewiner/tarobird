@@ -7,7 +7,7 @@
 | 我想做什么 | 从这里开始 |
 | --- | --- |
 | 看首页挪出来的详细说明 | [详细说明](details.zh-CN.md)：功能清单、引擎与权限、Bot 间派任务、CLI、排队、隔离、数据去向、升级、源码构建、开发状态、名称与兼容 |
-| 下载 App 或查看平台限制 | [当前下载](https://github.com/cloveric/tarobird/releases) |
+| 下载 App 或查看平台限制 | [当前下载](https://github.com/imthewiner/tarobird/releases) |
 | 从源码启动主机并配对设备 | [开始使用](getting-started.md) |
 | 安装、运行或升级无界面主机 | [主机 CLI](host-cli.md) · [更新与回滚](host-cli-update.md) |
 | 让 Bot 给另一台主机的 Bot 发任务 | [跨主机消息：授权、命令与回执](client/cross-host-bot-messages-2026-10-17.md)（App 与 CLI 共用主机 API） |

@@ -74,7 +74,7 @@ macOS/Linux 在包根目录执行 `bash scripts/install-scrapling.sh`，安装�
 
 见 [Qwen 安装说明](../integrations/qwen3-asr/README.md)。需要 Python、ffmpeg/ffprobe、Python 依赖和模型。默认新目录 `~/.tarobot/integrations/qwen3-asr`；尚未安装时仍兼容已有 `~/projects/qwen3-asr`。
 
-本地 HTTP 服务与 CLI 回退共用 FFmpeg 解码，再输入 Qwen 模型。手机的 Opus/M4A、AAC/M4A 不再依赖 Python 音频库的格式回退；无音轨、解码失败或超时返回通用输入错误。保持原有时长校验、分片和并发限制，另限制解码输出大小，避免错误的容器时长造成无界内存分配。服务升级必须包含真实手机录音验收，详见 [M4A 修复与验证](https://github.com/cloveric/tarobird/blob/main/docs/client/qwen-asr-m4a-2026-10-20.md)。
+本地 HTTP 服务与 CLI 回退共用 FFmpeg 解码，再输入 Qwen 模型。手机的 Opus/M4A、AAC/M4A 不再依赖 Python 音频库的格式回退；无音轨、解码失败或超时返回通用输入错误。保持原有时长校验、分片和并发限制，另限制解码输出大小，避免错误的容器时长造成无界内存分配。服务升级必须包含真实手机录音验收，详见 [M4A 修复与验证](https://github.com/imthewiner/tarobird/blob/main/docs/client/qwen-asr-m4a-2026-10-20.md)。
 
 安装器 `--with-model --as-service` 复用已有模型，注册 launchd / systemd 用户服务并保存公共配置；无参数行为保持只安装依赖和代码。依赖准备未完成时不会抢占旧 CLI 回退路径。已运行 Bot 需空闲后重启读取新公共配置。
 

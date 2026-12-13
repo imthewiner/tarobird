@@ -82,7 +82,7 @@ separate.
 ADHD and spacing changes out of ordinary iPhone portrait and landscape layouts.
 
 [Repository migration](repository-migration.md) defines the clean private
-`cloveric/tarobird` snapshot, archived legacy repository, retained installed-client
+`imthewiner/tarobird` snapshot, archived legacy repository, retained installed-client
 update URLs and first-release prerequisites. The migration publishes no Release;
 all future release titles and notes are English.
 

@@ -2,7 +2,7 @@
 
 This guide explains how TaroBot works from the user's side: the core concepts, the everyday flows, which settings apply where, what syncs between devices, and the current limits. For screen-by-screen detail, see the [user guide](client/user-guide.md) (Chinese). For setup, see [Getting started](getting-started.en.md).
 
-TaroBot is a development preview with test installers and a headless CLI package. Start with the [current downloads](https://github.com/cloveric/tarobird/releases); source development uses the separate setup guide above. This guide describes the shared client and marks source-only additions. Button names below are the English UI labels. Existing `tarocub` application IDs and data paths remain for compatibility; the product name is **TaroBot**.
+TaroBot is a development preview with test installers and a headless CLI package. Start with the [current downloads](https://github.com/imthewiner/tarobird/releases); source development uses the separate setup guide above. This guide describes the shared client and marks source-only additions. Button names below are the English UI labels. Existing `tarocub` application IDs and data paths remain for compatibility; the product name is **TaroBot**.
 
 **Contents:**
 [Concepts](#1-concepts) ·
@@ -255,7 +255,7 @@ Details: [Security model](client/security.md).
 
 ## 10. Current limitations
 
-- **Distribution:** test installers and CLI archives are available from [Downloads](https://github.com/cloveric/tarobird/releases), with platform-specific versions and limits. Android keeps the original signing certificate; macOS uses an ad-hoc signature without Apple notarization. There is no app-store release. Source changes do not update an installed App or frozen CLI runtime automatically.
+- **Distribution:** test installers and CLI archives are available from [Downloads](https://github.com/imthewiner/tarobird/releases), with platform-specific versions and limits. Android keeps the original signing certificate; macOS uses an ad-hoc signature without Apple notarization. There is no app-store release. Source changes do not update an installed App or frozen CLI runtime automatically.
 - **Phones:** SDK builds, physical-device behavior, backgrounding, camera, microphone, push delivery, share-sheet callbacks and Android Back gestures are not yet accepted on real devices.
 - **macOS:** only bounded native scenarios have been verified. Notification banners appear, but clicking one to navigate is not yet verified.
 - **Windows:** 1.0.83 includes the native-startup fix missing from the old 1.0.76 candidate. See the [final-package verification and boundaries](client/release-1.0.83-2026-10-17.md); it remains an unsigned development preview.

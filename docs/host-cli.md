@@ -157,7 +157,7 @@ tarobot devices approve 12345678
 
 主机已自带网页客户端，详细浏览器配对、HTTPS/`origins` 配置与吊销说明见[在浏览器中使用 TaroBird](client/web-client.zh-CN.md)。
 
-安装包从 [GitHub Releases](https://github.com/cloveric/tarobird/releases) 下载。不向 npm 公共仓库发布；这里是本地安装下载的包。需要兼容 Node（Node 22.12+；建议使用官方 Node 24）。安装该归档后可以直接执行上面的服务命令，无需从源码重新打包。后台服务会把经过验证的包和 Node 固定到专属运行时目录，不依赖源码目录或 App 自更新后的路径。
+安装包从 [GitHub Releases](https://github.com/imthewiner/tarobird/releases) 下载。不向 npm 公共仓库发布；这里是本地安装下载的包。需要兼容 Node（Node 22.12+；建议使用官方 Node 24）。安装该归档后可以直接执行上面的服务命令，无需从源码重新打包。后台服务会把经过验证的包和 Node 固定到专属运行时目录，不依赖源码目录或 App 自更新后的路径。
 
 **源码开发**：执行 `npm ci`、`npm run build`、`node dist/src/index.js --help`。要从源码安装服务，先按[发布清单](release-checklist.md)运行 `npm run pack:standalone` 生成完整的 `dist/standalone-package`，在该目录安装生产依赖，再从其中启动 CLI。在支持的 macOS 或 Windows 主机中，
 可用 `node scripts/verify-standalone-pty.mjs` 验证原生终端能启动并执行合成命令。

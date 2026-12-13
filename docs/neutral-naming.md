@@ -8,7 +8,7 @@ installation paths stay in place on upgrade. Internal npm package names, App
 IDs, keychain services, native plugin names, QR filename validators, stored
 paths, notification payload literals and updater channels remain compatibility
 contracts. Do not mass-replace them. Existing bot names/content are user-owned.
-The active repository is `cloveric/tarobird`; the former repository is a private
+The active repository is `imthewiner/tarobird`; the former repository is a private
 historical archive. See [repository migration](repository-migration.md).
 New product names do not imply a connection to Feishu or Telegram.
 

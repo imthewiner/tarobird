@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/cloveric/tarobird/releases/latest"><b>Download</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/imthewiner/tarobird/releases/latest"><b>Download</b></a> &nbsp;·&nbsp;
   <a href="https://apps.apple.com/app/tarobird/id6828071641"><b>iOS App Store</b></a> &nbsp;·&nbsp;
   <a href="https://play.google.com/store/apps/details?id=com.tarobot.client"><b>Android · Google Play</b></a> &nbsp;·&nbsp;
   <a href="https://testflight.apple.com/join/ByFWEfFW"><b>iOS TestFlight beta</b></a> &nbsp;·&nbsp;
@@ -335,7 +335,7 @@ Install and sign in to any one engine on the computer that runs your Bots to get
 
 ### 02 · Pair your phone
 
-1. Install TaroBird on your phone. **iOS:** download the stable app from the [App Store](https://apps.apple.com/app/tarobird/id6828071641), or install Apple’s TestFlight app and [join the public beta](https://testflight.apple.com/join/ByFWEfFW). App Store availability varies by country or region; TaroBird is not currently listed in mainland China. **Android:** install from [Google Play](https://play.google.com/store/apps/details?id=com.tarobot.client) or download the APK from [Releases](https://github.com/cloveric/tarobird/releases/latest).
+1. Install TaroBird on your phone. **iOS:** download the stable app from the [App Store](https://apps.apple.com/app/tarobird/id6828071641), or install Apple’s TestFlight app and [join the public beta](https://testflight.apple.com/join/ByFWEfFW). App Store availability varies by country or region; TaroBird is not currently listed in mainland China. **Android:** install from [Google Play](https://play.google.com/store/apps/details?id=com.tarobot.client) or download the APK from [Releases](https://github.com/imthewiner/tarobird/releases/latest).
 2. On the computer, open **Settings → Network & connections → Add device**, choose a [connection option](#connection-options) and generate the QR code. The host restarts briefly the first time, so let current tasks finish first.
 3. On the phone, open TaroBird and tap **Scan connection QR code**, or use **Import a QR image** or **Paste connection details**.
 4. The phone displays an **8-digit pairing code**, valid for 5 minutes. Enter it on the computer and click **Approve pairing**; the phone then opens your chats automatically.
@@ -436,7 +436,7 @@ One Bot can hold many independent conversations that share its persona, model an
 | :--- | :--- |
 | [Details](docs/details.md) | Features, engines and permissions, private network, cross-host tasks, CLI, prompt queue, isolation and sharing, architecture, where data goes, updating, building from source, project status, naming and compatibility |
 | [Documentation index](docs/README.en.md) | Every design, setup and verification document |
-| [Releases](https://github.com/cloveric/tarobird/releases/latest) | Installers and release notes |
+| [Releases](https://github.com/imthewiner/tarobird/releases/latest) | Installers and release notes |
 
 ## FAQ
 
@@ -478,7 +478,7 @@ Many of them focus on one agent at a time. TaroBird manages several agents the w
 <details>
 <summary><b>Which platforms are supported?</b></summary>
 
-Desktop Apps for macOS (Apple silicon) and Windows (x64). iOS on the App Store (not currently listed in mainland China) and as a public TestFlight beta. Android on [Google Play](https://play.google.com/store/apps/details?id=com.tarobot.client) and as an APK from [Releases](https://github.com/cloveric/tarobird/releases/latest). The headless TaroBird CLI runs a host on computers and servers, including Linux, and a paired browser can use the host's [web client](docs/client/web-client.md).
+Desktop Apps for macOS (Apple silicon) and Windows (x64). iOS on the App Store (not currently listed in mainland China) and as a public TestFlight beta. Android on [Google Play](https://play.google.com/store/apps/details?id=com.tarobot.client) and as an APK from [Releases](https://github.com/imthewiner/tarobird/releases/latest). The headless TaroBird CLI runs a host on computers and servers, including Linux, and a paired browser can use the host's [web client](docs/client/web-client.md).
 
 </details>
 

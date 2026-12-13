@@ -8,7 +8,7 @@ The English overview is now the main [README](README.md). It is kept current the
 - [Superagent](README.md#chancellor)
 - [Details](docs/details.md): features, engines and permissions, CLI, queues, architecture, updating, building and project status
 - [An assistant for your assistant](docs/details.md#an-assistant-for-your-assistant): let Dot, Grok or another assistant with host command access use TaroBird through its CLI
-- [Downloads](https://github.com/cloveric/tarobird/releases/latest): current installers and matching standalone CLI archives
+- [Downloads](https://github.com/imthewiner/tarobird/releases/latest): current installers and matching standalone CLI archives
 - [ADHD workspace](README.md#adhd-workspace): desktop multi-conversation board, independent inputs and display settings
 - [Agents working together](README.md#agents-together): Bots messaging each other on one computer and across computers, cross-host groups, Superagent delegation and permissions
 - [Overview](README.md#overview): every conversation by host and state

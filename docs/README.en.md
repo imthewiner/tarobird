@@ -8,7 +8,7 @@
 | --- | --- |
 | Read the detailed sections moved off the README | [Details](details.md): features, engines and permissions, Bot-to-Bot tasks, CLI, queues, isolation, where data goes, updating, building from source, project status, naming and compatibility |
 | Understand the product and everyday workflows | [Product guide](product-guide.md) |
-| Download an App and check platform-specific limits | [Current downloads](https://github.com/cloveric/tarobird/releases) |
+| Download an App and check platform-specific limits | [Current downloads](https://github.com/imthewiner/tarobird/releases) |
 | Build a local Hub and pair my first device | [Getting started](getting-started.en.md) |
 | Install, run or update a headless host | [Host CLI — 中文](host-cli.md) · [Update and rollback — 中文](host-cli-update.md) |
 | Send tasks from one Bot to another host's Bot | [Authorization, commands and receipts — 中文](client/cross-host-bot-messages-2026-10-17.md) (implemented in source; packages pending) |
