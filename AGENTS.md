@@ -6,11 +6,14 @@ The product is **TaroBird** (`tarobird`). Read
 
 ## Canonical repository and releases
 
-The active repository is **cloveric/tarobird**, initially private. The former
-`cloveric/tarobot` repository is a private historical archive. All new development
-and future releases belong here. Never merge or mirror old history, PR refs,
-tags, Actions records or release assets into this repository. Port a reviewed
-source patch when an old change is needed.
+The active repository is **imthewiner/tarobird**, initially private, and it is the
+only target project for development, releases, automation and agent work. It
+succeeds the archived `cloveric/tarobot`. Other `cloveric/*` mentions in this
+repository are historical records (old PR links, release assets, migration notes)
+or the separate homepage repository; they are never a working target. All new
+development and future releases belong here. Never merge or mirror old history,
+PR refs, tags, Actions records or release assets into this repository. Port a
+reviewed source patch when an old change is needed.
 
 The migration publishes no Release and installs no App. Releases stay empty
 until the owner explicitly requests publication. The first release here contains
@@ -20,7 +23,7 @@ versioning; migration does not reset the product version. Corrected same-version
 package replacements follow the verification, counter and disclosure rules in
 [versioning](docs/versioning.md).
 
-Before the first new release, build with `TAROBOT_GITHUB_REPOSITORY=cloveric/tarobird`
+Before the first new release, build with `TAROBOT_GITHUB_REPOSITORY=imthewiner/tarobird`
 and verify updater OAuth access and downloaded signatures for this repository.
 Existing binaries still use the historical update endpoint. Preserve their old
 downloads and verify a one-time upgrade path without changing App identities,
@@ -52,7 +55,8 @@ privacy, signatures or affected-runtime checks. See the
 ## Official homepage and release updates
 
 The official homepage is <https://cloveric.github.io/tarobird-site/>; its source
-repository is **cloveric/tarobird-site**. For every owner-authorized stable release,
+repository is **cloveric/tarobird-site**. That site repository is separate from
+the product repository and is not a development target. For every owner-authorized stable release,
 update and deploy the homepage to reflect the published version, platform
 downloads, release link and affected feature descriptions or screenshots. Keep
 the existing page structure and keep its Chinese and English content aligned.

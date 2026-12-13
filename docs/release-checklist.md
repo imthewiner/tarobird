@@ -1,6 +1,6 @@
 # TaroBird release checklist
 
-Publish only to `cloveric/tarobird`. Write GitHub Release titles and notes in
+Publish only to `imthewiner/tarobird`. Write GitHub Release titles and notes in
 English. Do not import old releases; the first release here is the then-current
 version, built from this repository's own source commit. No Release is part of
 the source-only migration. For its first release, verify the new repository's

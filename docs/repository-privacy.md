@@ -1,6 +1,6 @@
 # Repository privacy
 
-The active repository is `cloveric/tarobird`, initialized from a reviewed file
+The active repository is `imthewiner/tarobird`, initialized from a reviewed file
 snapshot without importing old commits, PRs, tags, Actions records or Releases.
 The old private repository remains a historical archive; this does not erase its
 prior content or external copies. See [migration boundaries](repository-migration.md).

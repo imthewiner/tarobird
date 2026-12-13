@@ -76,7 +76,7 @@ uploads. Record any further correction before another channel is packaged.
 
 ## Existing update clients remain compatible
 
-Publish future releases only to `cloveric/tarobird`, with English titles and
+Publish future releases only to `imthewiner/tarobird`, with English titles and
 release notes. The clean repository migration publishes no release and imports
 no historical tags or assets. Retain the current platform tag prefixes, such
 as `macos-tarobot-v1.2.0`, `windows-tarobot-v1.2.0`,
