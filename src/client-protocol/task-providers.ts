@@ -74,6 +74,9 @@ export const taskTargetSchema = z.object({
   note: z.string().max(400),
   /** Projects only: registered device slugs, empty when unknown. */
   devices: z.array(z.string().max(120)).max(64),
+  /** Devices only: the machine the Host itself runs on. Optional so a catalog
+   * from an older Host still parses. */
+  local: z.boolean().optional(),
 });
 export type TaskTarget = z.infer<typeof taskTargetSchema>;
 

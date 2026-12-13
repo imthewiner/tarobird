@@ -20,15 +20,20 @@ export async function dispatchTask(connection: HubConnection, input: TaskDispatc
   }));
 }
 
-export const taskTargetLabel = (target: TaskTarget) => target.name && target.name !== target.slug ? `${target.name} · ${target.slug}` : target.slug;
+export const taskTargetLabel = (target: TaskTarget) => {
+  const base = target.name && target.name !== target.slug ? `${target.name} · ${target.slug}` : target.slug;
+  return target.local ? `${base}（本机）` : base;
+};
 
 /** Ranks a target for the `@` menu. Aliases and notes are searchable, matching
- * how the board's own picker behaves (pinyin is not attempted here). */
+ * how the board's own picker behaves (pinyin is not attempted here). A target
+ * the Host reports as this machine also answers to the words people use for it. */
 function score(target: TaskTarget, query: string): number {
   if (!query) return 1;
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return 1;
-  const haystack = [target.slug, target.name, ...target.aliases, target.note].map(value => value.toLowerCase());
+  const haystack = [target.slug, target.name, ...target.aliases, target.note,
+    ...(target.local ? ["本机", "本地", "local", "localhost"] : [])].map(value => value.toLowerCase());
   let total = 0;
   for (const word of words) {
     let best = 0;
@@ -59,13 +64,17 @@ function subsequence(value: string, word: string): boolean {
 export type TaskTargetMatch = { devices: TaskTarget[]; projects: TaskTarget[] };
 
 /** Filters and orders both lists at once. A device narrowed first keeps working:
- * its slug is prepended to the query so the project list follows the device. */
-export function matchTaskTargets(catalog: TaskProviderCatalog, query: string, device?: string, limit = 8): TaskTargetMatch {
+ * its slug is prepended to the query so the project list follows the device.
+ * `limit` defaults to no cut: the menu scrolls, so a device must never drop out
+ * of the list just because its slug sorts late. */
+export function matchTaskTargets(catalog: TaskProviderCatalog, query: string, device?: string, limit = 0): TaskTargetMatch {
   const rank = (targets: TaskTarget[]) => targets
     .map(target => ({ target, score: score(target, query) }))
     .filter(entry => entry.score > 0)
-    .sort((a, b) => b.score - a.score || a.target.slug.localeCompare(b.target.slug))
-    .slice(0, limit)
+    .sort((a, b) => b.score - a.score
+      || Number(!!b.target.local) - Number(!!a.target.local)
+      || a.target.slug.localeCompare(b.target.slug))
+    .slice(0, limit > 0 ? limit : undefined)
     .map(entry => entry.target);
   const projects = device
     ? catalog.projects.filter(target => !target.devices.length || target.devices.includes(device))

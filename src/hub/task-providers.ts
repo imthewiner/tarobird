@@ -31,6 +31,13 @@ const empty = (): Stored => ({ format: 1, providers: [], receipts: [] });
 const str = (value: unknown, max: number) => typeof value === "string" ? value.slice(0, max) : "";
 const list = (value: unknown) => Array.isArray(value) ? value : [];
 
+/** Alias cells come from trackers that store them as one CSV string (`todo` does)
+ * or as a real array. Accept both, so a device's spoken names stay searchable. */
+const aliasList = (value: unknown): string[] => (typeof value === "string" ? value.split(",") : list(value))
+  .map(entry => str(entry, 120).trim()).filter(Boolean).slice(0, 24);
+
+const isLocalRow = (row: Record<string, unknown>) => row.local === 1 || row.local === true;
+
 /** One HTTP adapter per task-board product. A new product is a new adapter,
  * not a change to the protocol or to the composer. */
 interface TaskProviderAdapter {
@@ -80,13 +87,13 @@ const todolist: TaskProviderAdapter = {
       if (!entry || typeof entry !== "object") return [];
       const row = entry as Record<string, unknown>, slug = str(row.slug, 120);
       if (!slug) return [];
-      return [{ kind: "device", slug, name: str(row.name, 200) || slug, aliases: list(row.aliases).map(value => str(value, 120)).filter(Boolean).slice(0, 24), note: str(row.note, 400), devices: [] }];
+      return [{ kind: "device", slug, name: str(row.name, 200) || slug, aliases: aliasList(row.aliases), note: str(row.note, 400), devices: [], local: isLocalRow(row) }];
     });
     const projects = list(Array.isArray(rawProjects) ? rawProjects : (rawProjects as { projects?: unknown })?.projects).flatMap((entry): TaskTarget[] => {
       if (!entry || typeof entry !== "object") return [];
       const row = entry as Record<string, unknown>, slug = str(row.slug, 120);
       if (!slug) return [];
-      return [{ kind: "project", slug, name: str(row.name, 200) || slug, aliases: list(row.aliases).map(value => str(value, 120)).filter(Boolean).slice(0, 24), note: str(row.note, 400), devices: list(row.devices).map(value => str(value, 120)).filter(Boolean).slice(0, 64) }];
+      return [{ kind: "project", slug, name: str(row.name, 200) || slug, aliases: aliasList(row.aliases), note: str(row.note, 400), devices: list(row.devices).map(value => str(value, 120)).filter(Boolean).slice(0, 64) }];
     });
     return { devices, projects };
   },

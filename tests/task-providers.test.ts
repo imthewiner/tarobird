@@ -14,8 +14,8 @@ function board(overrides: { tasks?: (body: unknown) => Response; unauthorized?: 
   return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const target = String(url);
     if (overrides.unauthorized) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
-    if (target.endsWith("/api/devices")) return new Response(JSON.stringify([{ slug: "srv-deepin-97", name: "深度 97", note: "跳板", aliases: ["97"] }]), { status: 200 });
-    if (target.endsWith("/api/projects")) return new Response(JSON.stringify([{ slug: "tarobird", name: "TaroBird", devices: ["srv-deepin-97"], aliases: ["tb"] }]), { status: 200 });
+    if (target.endsWith("/api/devices")) return new Response(JSON.stringify([{ slug: "srv-deepin-97", name: "深度 97", note: "跳板", aliases: "97,测试服务器", local: 0 }]), { status: 200 });
+    if (target.endsWith("/api/projects")) return new Response(JSON.stringify([{ slug: "tarobird", name: "TaroBird", devices: ["srv-deepin-97"], aliases: "tb,taro" }]), { status: 200 });
     if (target.endsWith("/api/tasks") && init?.method === "POST") return overrides.tasks?.(JSON.parse(String(init.body))) ?? new Response(JSON.stringify({ id: "T-0101" }), { status: 200 });
     return new Response("{}", { status: 404 });
   });
@@ -43,7 +43,9 @@ describe("task providers", () => {
     const catalog = await hub.catalog();
     expect(catalog.targetProviderId).toBe("board");
     expect(catalog.devices.map(target => target.slug)).toEqual(["srv-deepin-97"]);
-    expect(catalog.projects[0]).toMatchObject({ slug: "tarobird", devices: ["srv-deepin-97"] });
+    // The board answers with one CSV cell, not an array: every alias must survive.
+    expect(catalog.devices[0]).toMatchObject({ aliases: ["97", "测试服务器"], local: false });
+    expect(catalog.projects[0]).toMatchObject({ slug: "tarobird", devices: ["srv-deepin-97"], aliases: ["tb", "taro"] });
   });
 
   it("posts one task and answers a retry with the same task", async () => {
@@ -103,5 +105,19 @@ describe("target matching", () => {
   it("requires every word to match", () => {
     expect(matchTaskTargets(catalog, "taro 桌面").projects.map(target => target.slug)).toEqual(["tarobird"]);
     expect(matchTaskTargets(catalog, "taro 跳板").projects).toEqual([]);
+  });
+
+  it("finds the local machine by 本机 and never truncates the list", () => {
+    const many = Array.from({ length: 12 }, (_, at) => ({
+      kind: "device" as const, slug: `srv-${String(at).padStart(2, "0")}`, name: "", aliases: [] as string[],
+      note: "", devices: [] as string[], local: false,
+    }));
+    many.push({ kind: "device", slug: "win-t2530j3", name: "小星", aliases: ["联想", "福瑞"], note: "", devices: [], local: true });
+    const wide: TaskProviderCatalog = { providers: [], targetProviderId: "board", fetchedAt: 0, devices: many, projects: [] };
+    expect(matchTaskTargets(wide, "本机").devices.map(target => target.slug)).toEqual(["win-t2530j3"]);
+    expect(matchTaskTargets(wide, "联想").devices.map(target => target.slug)).toEqual(["win-t2530j3"]);
+    // Thirteen devices, all of them, with the local machine first.
+    expect(matchTaskTargets(wide, "").devices).toHaveLength(13);
+    expect(matchTaskTargets(wide, "").devices[0].slug).toBe("win-t2530j3");
   });
 });
