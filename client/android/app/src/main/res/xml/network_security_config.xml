@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Signed interface bundles are fetched from a static channel on the local
+     network, which has no TLS certificate. Only that one host is exempt. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.0.144</domain>
+    </domain-config>
+</network-security-config>

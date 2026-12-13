@@ -11,6 +11,7 @@ import { AttachmentDropFeedback } from "./AttachmentDropFeedback.js";
 import { installAttachmentDropGuard } from "./attachment-drop.js";
 import { installModalHistoryGuard } from "./modal-history.js";
 import { sweepTemporaryDownloads } from "./download-buffer.js";
+import { autoUpdateClientAssets } from "./client-assets-auto.js";
 import { createRoot } from "react-dom/client";
 import { Capacitor } from "@capacitor/core";
 import { isDesktop } from "./desktop-bridge.js";
@@ -65,3 +66,6 @@ createRoot(document.getElementById("root")!).render(<><NativeBackNavigation/><Mo
 // Native clients already ship an offline shell. A PWA worker can keep an old
 // shell alive across installer upgrades; only browser clients need this cache.
 if (import.meta.env.PROD && !isDesktop() && !Capacitor.isNativePlatform() && "serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+// Signed interface bundles: check shortly after launch so the first screen paints
+// from the installed assets and an activation reload is cheap.
+if (Capacitor.getPlatform() === "android") window.setTimeout(() => { void autoUpdateClientAssets(); }, 1500);

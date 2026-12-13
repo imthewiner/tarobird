@@ -44,7 +44,7 @@
     "smoke:claude-auth": "bash scripts/smoke-claude-auth.sh",
     "test:types:dispatch": "tsc -p tsconfig.tests-dispatch.json",
     "test": "vitest run",
-    "posttest": "node --test scripts/macos-artifact-paths.test.mjs scripts/check-upload-privacy.test.mjs scripts/release-version.test.mjs scripts/claude-history-native-helper.test.mjs",
+    "posttest": "node --test scripts/macos-artifact-paths.test.mjs scripts/check-upload-privacy.test.mjs scripts/release-version.test.mjs scripts/claude-history-native-helper.test.mjs scripts/pack-client-assets.node-test.mjs",
     "test:watch": "vitest",
     "verify:sqlite-driver": "node scripts/verify-sqlite-driver.mjs",
     "verify:deepseek-plugin": "npm --prefix deepseek-harness-plugin run verify",

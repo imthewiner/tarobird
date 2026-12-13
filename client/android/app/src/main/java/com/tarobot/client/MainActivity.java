@@ -23,6 +23,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AttachmentSaverPlugin.class);
         registerPlugin(QrPhotoSaverPlugin.class);
         registerPlugin(AndroidUpdaterPlugin.class);
+        registerPlugin(ClientAssetsPlugin.class);
         registerPlugin(UnifiedPushPlugin.class);
         registerPlugin(ShareInboxPlugin.class);
         registerPlugin(HubTransportPlugin.class);
@@ -30,12 +31,20 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CloudAccountPlugin.class);
         CloudStoreRegistration.register(this);
         super.onCreate(savedInstanceState);
+        // A verified asset bundle replaces the assets shipped in the APK. Capacitor has
+        // already loaded those; pointing the local server at the bundle reloads once.
+        applyActiveAssets();
         // Bridge has already captured intentUri and dispatched onNewIntent for cold launch.
         // Clear the consumed notification link so later Activity recreation never replays it.
         if (isNotificationDeepLink(getIntent())) setIntent(new Intent(Intent.ACTION_MAIN));
         NativeInsets.install(this);
         // Reader state is process-wide; a recreated Activity starts without one.
         NativeAppearance.resetReader(this);
+    }
+    /** Serves the activated asset bundle, or keeps the bundled assets when it no longer verifies. */
+    private void applyActiveAssets() {
+        java.io.File dir = ClientAssetStore.activeDirectory(this);
+        if (dir != null && getBridge() != null) getBridge().setServerBasePath(dir.getAbsolutePath());
     }
     @Override public void onResume() { super.onResume(); NativeAppearance.restore(this); }
     @Override public void onConfigurationChanged(Configuration newConfig) {
