@@ -118,21 +118,28 @@ The Android App does not use the GitHub release path for the web layer. It reads
 signed feed published on the local static channel:
 
 ```
-http://192.168.0.144:8790/client-assets/latest.json
+https://8790.test.dxkj.online/client-assets/latest.json   (reverse proxy, primary)
+http://192.168.0.144:8790/client-assets/latest.json       (LAN, fallback)
 ```
 
-- `client/src/client-assets.ts` holds that default (`DEFAULT_CLIENT_ASSETS_FEED`).
-  `VITE_CLIENT_ASSETS_FEED` overrides it at build time, and a value saved in the App
-  overrides both.
+Every project host on that machine is mirrored by `srv-tencent-16963` at
+`https://<port>.test.dxkj.online/`, so the same directory is reachable off the local
+network over TLS. The feed fetch tries the proxy first and falls back to the LAN
+address; bundle URLs are absolute and always follow whichever feed answered.
+
+- `client/src/client-assets.ts` holds both addresses (`CLIENT_ASSETS_FEEDS`).
+  `VITE_CLIENT_ASSETS_FEED` overrides them at build time, and a value saved in the App
+  overrides everything.
 - `client/src/client-assets-auto.ts` checks the feed 1.5 s after launch, at most once
   per six hours, stages a newer bundle natively and activates it (one WebView reload).
   The settings panel keeps the manual check and the rollback button.
 - Publishing needs two platform allowances that a bundle cannot add itself: the feed
-  origin in `client/scripts/mobile-csp.mjs` (`connect-src`) and cleartext for that one
+  origins in `client/scripts/mobile-csp.mjs` (`connect-src`) and cleartext for the LAN
   host in `android/.../res/xml/network_security_config.xml`. A different feed host
   must be added to both.
 - Static files live on `srv-deepin-97` in a publisher-owned assets directory, served on
-  port 8790 by a small `http.server` wrapper that cron restarts at boot.
+  port 8790 by a small `http.server` wrapper that cron restarts at boot. The proxy
+  mapping is what publishes that port to `https://8790.test.dxkj.online/`.
 
 Release flow for the web layer:
 

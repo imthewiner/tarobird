@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 // remain available. Do not weaken script-src with unsafe-inline or unsafe-eval.
 // `connect-src` additionally allows this distribution's signed interface-bundle
 // feed (a plain-HTTP static channel on the local network); nothing else.
-export const MOBILE_CSP = "default-src 'self'; connect-src 'self' http://192.168.0.144:8790; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; frame-src 'self' blob: data:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'";
+export const MOBILE_CSP = "default-src 'self'; connect-src 'self' https://8790.test.dxkj.online http://192.168.0.144:8790; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; frame-src 'self' blob: data:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'";
 export function mobileCspHtml(html) {
   const policies = html.match(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi) ?? [];
   if (policies.length !== 1 || !policies[0].includes('id="tarobot-csp"') || !html.includes("<head>")) throw new Error("mobile_csp_marker_missing_or_ambiguous");

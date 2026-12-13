@@ -13,12 +13,16 @@ interface NativeClientAssets {
 export const isAndroidClientAssets = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
 
 /**
- * Feed location: the build-time `VITE_CLIENT_ASSETS_FEED` wins, otherwise this
- * distribution's own static channel, which the desktop host mirrors onto the local
- * server. A saved value in the App overrides both, so a build without a channel can
- * still be pointed at one.
+ * Feed locations: the build-time `VITE_CLIENT_ASSETS_FEED` wins, otherwise this
+ * distribution's static channel. The public HTTPS mirror is tried first so the App
+ * updates off the local network too; the plain-HTTP LAN address is the fallback when
+ * that mirror is unavailable. A saved value in the App overrides both.
  */
-export const DEFAULT_CLIENT_ASSETS_FEED = "http://192.168.0.144:8790/client-assets/latest.json";
+export const CLIENT_ASSETS_FEEDS = [
+  "https://8790.test.dxkj.online/client-assets/latest.json",
+  "http://192.168.0.144:8790/client-assets/latest.json",
+];
+export const DEFAULT_CLIENT_ASSETS_FEED = CLIENT_ASSETS_FEEDS[0];
 const FEED_KEY = "tarobot.clientAssets.feed";
 
 export function clientAssetsFeed(): string {
@@ -29,6 +33,12 @@ export function clientAssetsFeed(): string {
     saved = "";
   }
   return (saved || import.meta.env.VITE_CLIENT_ASSETS_FEED || DEFAULT_CLIENT_ASSETS_FEED).trim();
+}
+
+/** Every address worth trying, in order, without the one already chosen. */
+export function clientAssetsFeedFallbacks(): string[] {
+  const chosen = clientAssetsFeed();
+  return CLIENT_ASSETS_FEEDS.filter(url => url !== chosen);
 }
 
 /** Empty hides the feature for this device; the built-in channel comes back on update. */
@@ -50,10 +60,20 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/** The feed alone falls back between mirrors; bundle URLs come from the feed that answered. */
 async function fetchText(url: string): Promise<string> {
-  const response = await fetch(url, { cache: "no-store", credentials: "omit" });
-  if (!response.ok) throw new Error(`client_assets_feed_http_${response.status}`);
-  return response.text();
+  const candidates = url === clientAssetsFeed() ? [url, ...clientAssetsFeedFallbacks()] : [url];
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    try {
+      const response = await fetch(candidate, { cache: "no-store", credentials: "omit" });
+      if (!response.ok) throw new Error(`client_assets_feed_http_${response.status}`);
+      return await response.text();
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("client_assets_feed_unreachable");
 }
 
 async function fetchBytes(url: string): Promise<Uint8Array> {
