@@ -10,6 +10,7 @@ export const integrationAssets = [
   'scripts/search-mcp.mjs', 'scripts/check-integrations.mjs',
   'scripts/install-skills.sh',
   'scripts/install-scrapling.sh', 'skills/scrapling/SKILL.md',
+  'skills/arrange-task/SKILL.md', 'skills/arrange-task/scripts/arrange-task.mjs',
   'docs/integrations.md', 'docs/search-mcp.md',
 ];
 

@@ -137,6 +137,8 @@
     "scripts/check-integrations.mjs",
     "scripts/install-scrapling.sh",
     "skills/scrapling/SKILL.md",
+    "skills/arrange-task/SKILL.md",
+    "skills/arrange-task/scripts/arrange-task.mjs",
     "scripts/verify-host-launcher.mjs",
     "docs/integrations.md",
     "docs/search-mcp.md",

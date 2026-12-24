@@ -69,7 +69,8 @@ The client matches the sentence against the catalog locally:
   local and localhost.
 - Named devices and projects rank first. The local machine is a low-priority
   default, and devices registered on a matched project are offered as
-  alternatives; incompatible device/project pairs are filtered out.
+  alternatives; incompatible fallback pairs are filtered out, while a device
+  and project both named by the user stay together.
 - Up to three distinct device/project proposals appear in a panel above the
   composer. Each proposal shows `@device` and `@project` targets together with
   the cleaned task title (matched target names and connectives are stripped from

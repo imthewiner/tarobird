@@ -15,6 +15,16 @@ bash scripts/install-skills.sh
 Runtime prerequisites, where needed, are installed by each skill-specific script.
 The general installer does not remove obsolete user-installed skill copies.
 
+## arrange-task — publish a task to the aitodo board
+
+Turns a natural-language request into a task on the todolist board at the
+fixed `aitodo` endpoint: `propose` matches device/project candidates and prints
+`@device @project` options plus a cleaned title; `dispatch` validates the slugs
+and posts the confirmed task with `client_request_id` idempotency. It reads the
+board token from the local todolist config (`TODO_HOME/config.json` or
+`--config`) and refuses any other `config.server`. See
+[skills/arrange-task/SKILL.md](arrange-task/SKILL.md).
+
 ## scrapling — anti-bot web scraping
 
 Cloudflare/Turnstile bypass, stealth + JS-render + spider crawl, via the

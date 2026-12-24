@@ -158,7 +158,7 @@ function mentionRanges(description: string, targets: TaskTarget[]): Range[] {
   const seen = new Set<string>();
   for (const target of targets) {
     for (const term of searchTerms(target)) {
-      if (term.weight < 55) continue;
+      if (term.weight < 90 && !(term.weight >= 55 && term.compact.length >= 5)) continue;
       if (seen.has(`${term.raw}\u0000${term.compact}`)) continue;
       seen.add(`${term.raw}\u0000${term.compact}`);
       const words = term.raw.trim().split(/\s+/).map(escapeRegExp).join("\\s*");
@@ -284,11 +284,14 @@ export function proposeTaskDrafts(catalog: TaskProviderCatalog, description: str
     devices.set(device.slug, { target: device, score: 12 });
   }
 
+  const explicitDevices = new Set(matchedDevices.map(entry => entry.target.slug));
+  const explicitProjects = new Set(matchedProjects.map(entry => entry.target.slug));
   const pairs: { device?: TaskTarget; project?: TaskTarget; score: number }[] = [];
   if (matchedProjects.length) {
     for (const deviceEntry of devices.values()) {
       for (const projectEntry of matchedProjects) {
-        if (!isCompatible(deviceEntry.target, projectEntry.target)) continue;
+        const explicitPair = explicitDevices.has(deviceEntry.target.slug) && explicitProjects.has(projectEntry.target.slug);
+        if (!explicitPair && !isCompatible(deviceEntry.target, projectEntry.target)) continue;
         pairs.push({ device: deviceEntry.target, project: projectEntry.target, score: deviceEntry.score + projectEntry.score + 10 });
       }
     }

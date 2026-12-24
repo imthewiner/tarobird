@@ -166,6 +166,21 @@ describe("natural-language task proposals", () => {
     expect(clarified[0]).toMatchObject({ device: { slug: "srv-beta" }, project: { slug: "portal" }, title: "修复登录问题" });
   });
 
+  it("keeps an explicitly named device and project pair even if the board has no registered link", () => {
+    const proposals = proposeTaskDrafts(catalog, "在 srv-beta 上修复 billing 的问题");
+    expect(proposals[0]).toMatchObject({ device: { slug: "srv-beta" }, project: { slug: "billing" } });
+  });
+
+  it("keeps short non-name slug parts such as task inside a command in the title", () => {
+    const expanded: TaskProviderCatalog = {
+      ...catalog,
+      projects: [...catalog.projects, { kind: "project", slug: "gantt-task-react", name: "Gantt", aliases: [], note: "", devices: [] }],
+    };
+    const proposals = proposeTaskDrafts(expanded, "给 billing 加个 /task 说明");
+    expect(proposals[0].project?.slug).toBe("billing");
+    expect(proposals[0].title).toBe("加个 /task 说明");
+  });
+
   it("matches local synonyms and returns no proposal when no target exists", () => {
     const proposals = proposeTaskDrafts(catalog, "帮我在本机修复 billing 登录");
     expect(proposals[0]).toMatchObject({ device: { slug: "local-box" }, project: { slug: "billing" }, title: "修复登录" });
