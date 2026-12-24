@@ -27,6 +27,7 @@ and reviewed plugin HTML is limited to pinned built-ins.
 | Host routes | `src/hub/server.ts` |
 | Client catalog, matching, dispatch | `client/src/task-providers.ts` |
 | Composer menu, chip, send interception | `client/src/App.tsx` |
+| Natural-language proposals and confirmation panel | `client/src/task-providers.ts`, `client/src/TaskArrangementPanel.tsx` |
 | Settings group | `client/src/TaskProviderSettings.tsx` |
 | Styles | `client/src/task-dispatch.css` |
 | Tests | `tests/task-providers.test.ts` |
@@ -56,6 +57,31 @@ word typed must hit. When a device is already chosen, the project list is
 filtered to projects that run on it. Choosing a target inserts a chip above the
 composer; the next send becomes a task dispatch instead of a chat message, and
 the reply names the provider and returned task id.
+
+## Natural-language task arrangement
+
+For a request that is not already written as a `@` mention, an owner in a direct
+chat can type `/task <description>` (or the Chinese alias `/安排任务 <description>`).
+The client matches the sentence against the catalog locally:
+
+- Target names, slugs, aliases, slug parts and notes are matched with word
+  boundaries for Latin names; the local machine also answers to 本机, 本地,
+  local and localhost.
+- Named devices and projects rank first. The local machine is a low-priority
+  default, and devices registered on a matched project are offered as
+  alternatives; incompatible device/project pairs are filtered out.
+- Up to three distinct device/project proposals appear in a panel above the
+  composer. Each proposal shows `@device` and `@project` targets together with
+  the cleaned task title (matched target names and connectives are stripped from
+  the title; the original sentence is the task body).
+- The user picks a proposal, optionally types a clarification — which also feeds
+  target matching and is appended to the task body — and confirms. Dispatching
+  reuses `POST /api/task-providers/dispatch` with a request id that stays stable
+  across retries until the description, proposal or clarification changes.
+
+The feature is capability-gated (`tasks.providers.v1`) and owner-only, like the
+`@` menu. Group chats do not intercept `/task`; there `@` keeps its existing Bot
+recipient/mention meaning.
 
 ## Deliberate limits
 

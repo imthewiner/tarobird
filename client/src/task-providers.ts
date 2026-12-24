@@ -1,6 +1,6 @@
 import type { HubConnection } from "./connection.js";
 import {
-  taskDispatchResultSchema, taskProviderCatalogSchema,
+  taskDispatchResultSchema, taskProviderCatalogSchema, taskTitleMaxLength,
   type TaskDispatchInput, type TaskDispatchResult, type TaskProviderCatalog, type TaskTarget,
 } from "../../src/client-protocol/task-providers.js";
 
@@ -84,3 +84,240 @@ export function matchTaskTargets(catalog: TaskProviderCatalog, query: string, de
 
 /** The provider a picked target came from: the one that answered the lists. */
 export const taskTargetProvider = (catalog: TaskProviderCatalog): string | undefined => catalog.targetProviderId ?? undefined;
+
+type SearchTerm = { raw: string; compact: string; ascii: boolean; weight: number };
+type ScoredTarget = { target: TaskTarget; score: number };
+
+const normalizeText = (value: string) => value.normalize("NFKC").toLowerCase();
+const compactText = (value: string) => normalizeText(value).replace(/[\s\u3000_\-·]+/g, "");
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Searchable names for one target. Longer fields (name, slug, aliases) beat
+ * notes and slug parts; the local device also answers to the words people use
+ * for the machine they are sitting at. */
+function searchTerms(target: TaskTarget): SearchTerm[] {
+  const values: { raw: string; weight: number }[] = [];
+  const add = (raw: string, weight: number) => { const cleaned = raw.trim(); if (cleaned) values.push({ raw: cleaned, weight }); };
+  add(target.name, 100);
+  add(target.slug, 100);
+  for (const alias of target.aliases) add(alias, 96);
+  for (const part of target.slug.split(/[-_]+/)) if (part.length >= 3) add(part, 55);
+  for (const segment of target.note.split(/[\s，,。.;；、/|]+/)) add(segment, 40);
+  if (target.kind === "device" && target.local) for (const word of ["本机", "本地", "localhost", "local"]) add(word, 100);
+  const byCompact = new Map<string, SearchTerm>();
+  for (const { raw, weight } of values) {
+    const compact = compactText(raw);
+    if (compact.length < 2) continue;
+    const existing = byCompact.get(compact);
+    if (!existing || existing.weight < weight) byCompact.set(compact, { raw, compact, ascii: /^[a-z0-9]+$/.test(compact), weight });
+  }
+  return [...byCompact.values()];
+}
+
+function hasBoundaryMatch(textNorm: string, candidate: string): boolean {
+  let from = 0;
+  while (from <= textNorm.length) {
+    const at = textNorm.indexOf(candidate, from);
+    if (at < 0) return false;
+    const before = at === 0 ? "" : textNorm[at - 1]!;
+    const after = textNorm[at + candidate.length] ?? "";
+    if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true;
+    from = at + 1;
+  }
+  return false;
+}
+
+function matchesTerm(textNorm: string, textCompact: string, term: SearchTerm): boolean {
+  if (term.compact.length < 2) return false;
+  if (term.ascii) {
+    const raw = term.raw.replace(/\s+/g, " ").trim().toLowerCase();
+    if (hasBoundaryMatch(textNorm, raw)) return true;
+    const joined = raw.replace(/\s+/g, "");
+    if (joined !== raw && hasBoundaryMatch(textNorm, joined)) return true;
+    return joined !== term.compact && textCompact.includes(term.compact);
+  }
+  return textCompact.includes(term.compact);
+}
+
+function scoreTarget(target: TaskTarget, textNorm: string, textCompact: string): number {
+  let best = 0;
+  let hits = 0;
+  for (const term of searchTerms(target)) {
+    if (!matchesTerm(textNorm, textCompact, term)) continue;
+    hits += 1;
+    best = Math.max(best, term.weight + Math.min(term.compact.length, 12) * 2);
+  }
+  if (!hits) return 0;
+  return best + Math.min(hits - 1, 3) * 5;
+}
+
+type Range = { start: number; end: number };
+
+function mentionRanges(description: string, targets: TaskTarget[]): Range[] {
+  const ranges: Range[] = [];
+  const seen = new Set<string>();
+  for (const target of targets) {
+    for (const term of searchTerms(target)) {
+      if (term.weight < 55) continue;
+      if (seen.has(`${term.raw}\u0000${term.compact}`)) continue;
+      seen.add(`${term.raw}\u0000${term.compact}`);
+      const words = term.raw.trim().split(/\s+/).map(escapeRegExp).join("\\s*");
+      const pattern = new RegExp(words, "giu");
+      for (const match of description.matchAll(pattern)) {
+        const start = match.index ?? 0;
+        const end = start + match[0].length;
+        if (term.ascii) {
+          const before = start === 0 ? "" : description[start - 1]!;
+          const after = description[end] ?? "";
+          if (/[a-z0-9]/i.test(before) || /[a-z0-9]/i.test(after)) continue;
+        }
+        ranges.push({ start, end });
+      }
+    }
+  }
+  if (!ranges.length) return ranges;
+  ranges.sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Range[] = [];
+  for (const range of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && range.start <= last.end) last.end = Math.max(last.end, range.end);
+    else merged.push({ ...range });
+  }
+  return merged;
+}
+
+const LEADING_FILLERS = /^(?:请帮我|请你帮我|请帮忙|麻烦帮我|麻烦你|麻烦|帮我|帮忙|请问|请|我想|我要|需要|给我|安排一个任务|安排任务|新建一个任务|新建任务|建一个任务|建个任务|下发一个任务|下发任务|创建任务)[\s,，:：]*/u;
+const EDGE_PUNCTUATION = /^[\s，。,.!?！？:：;；、~—-]+|[\s，。,.!?！？:：;；、~—-]+$/gu;
+
+/** The task title is the user's sentence without the target names that the
+ * proposer matched, and without the small connectives around them ("在 X 上",
+ * "给 Y"). The original sentence still travels as the task body. */
+export function taskTitleFromDescription(description: string, targets: TaskTarget[] = []): string {
+  const text = description.trim();
+  if (!text) return "";
+  const ranges = mentionRanges(text, targets);
+  const expanded: Range[] = [];
+  for (const range of ranges) {
+    let start = range.start;
+    let end = range.end;
+    let before = start - 1;
+    while (before >= 0 && /\s/.test(text[before]!)) before -= 1;
+    if (before >= 0 && "在给为向对到@＠把".includes(text[before]!)) start = before;
+    let after = end;
+    while (after < text.length && /\s/.test(text[after]!)) after += 1;
+    if (after < text.length && "上里中下的".includes(text[after]!)) end = after + 1;
+    const last = expanded[expanded.length - 1];
+    if (last && start <= last.end) last.end = Math.max(last.end, end);
+    else expanded.push({ start, end });
+  }
+  let title = "";
+  let cursor = 0;
+  for (const range of expanded) {
+    if (range.start > cursor) title += text.slice(cursor, range.start);
+    title += " ";
+    cursor = range.end;
+  }
+  if (cursor < text.length) title += text.slice(cursor);
+  title = title.replace(/\s+/g, " ").trim();
+  for (let guard = 0; guard < 8; guard += 1) {
+    const next = title.replace(EDGE_PUNCTUATION, "").replace(LEADING_FILLERS, "");
+    if (next === title) break;
+    title = next;
+  }
+  title = title.replace(/\s+([，。,.!?！？:：;；])/g, "$1");
+  let previous = "";
+  while (previous !== title) { previous = title; title = title.replace(/([\u3000-\u9fff])\s+([\u3000-\u9fff])/g, "$1$2"); }
+  title = title.trim();
+  if (!title) title = text.replace(/\s+/g, " ").trim();
+  return title.slice(0, taskTitleMaxLength).trim();
+}
+
+export type TaskDraftProposal = {
+  /** Stable for one device/project pair, independent of the typed wording. */
+  key: string;
+  title: string;
+  device?: TaskTarget;
+  project?: TaskTarget;
+  score: number;
+};
+
+export type TaskProposalOptions = {
+  /** Extra clarification from the user, used only to match targets. */
+  extraText?: string;
+  limit?: number;
+};
+
+const isCompatible = (device: TaskTarget, project: TaskTarget) => !project.devices.length || project.devices.includes(device.slug);
+
+/** Turns one natural-language request into up to `limit` ranked target
+ * proposals. A named device/project outranks a fallback; the local machine is
+ * kept as a low-priority default, and devices registered on a matched project
+ * are offered as alternatives so the user can pick instead of typing names. */
+export function proposeTaskDrafts(catalog: TaskProviderCatalog, description: string, options: TaskProposalOptions = {}): TaskDraftProposal[] {
+  const source = description.trim();
+  if (!source) return [];
+  const limit = Math.max(1, Math.min(options.limit ?? 3, 5));
+  const matchText = [source, options.extraText?.trim() ?? ""].filter(Boolean).join("\n");
+  const textNorm = normalizeText(matchText);
+  const textCompact = compactText(matchText);
+  const rankTargets = (targets: TaskTarget[]) => targets
+    .map(target => ({ target, score: scoreTarget(target, textNorm, textCompact) }))
+    .filter(entry => entry.score > 0)
+    .sort((a, b) => b.score - a.score || a.target.slug.localeCompare(b.target.slug));
+  const matchedDevices = rankTargets(catalog.devices);
+  const matchedProjects = rankTargets(catalog.projects);
+  const titleTargets = [...matchedDevices, ...matchedProjects].map(entry => entry.target);
+
+  if (!matchedDevices.length && !matchedProjects.length) {
+    const local = catalog.devices.find(device => device.local);
+    if (!local) return [];
+    return [{ key: `device:${local.slug}|project:`, title: taskTitleFromDescription(source, titleTargets), device: local, score: 0 }];
+  }
+
+  const devices = new Map<string, ScoredTarget>();
+  for (const entry of matchedDevices) devices.set(entry.target.slug, entry);
+  const local = catalog.devices.find(device => device.local);
+  if (local && !devices.has(local.slug)) devices.set(local.slug, { target: local, score: 8 });
+  const registeredDevices = new Set(matchedProjects.flatMap(entry => entry.target.devices));
+  for (const device of catalog.devices) {
+    if (devices.has(device.slug) || !registeredDevices.has(device.slug)) continue;
+    devices.set(device.slug, { target: device, score: 12 });
+  }
+
+  const pairs: { device?: TaskTarget; project?: TaskTarget; score: number }[] = [];
+  if (matchedProjects.length) {
+    for (const deviceEntry of devices.values()) {
+      for (const projectEntry of matchedProjects) {
+        if (!isCompatible(deviceEntry.target, projectEntry.target)) continue;
+        pairs.push({ device: deviceEntry.target, project: projectEntry.target, score: deviceEntry.score + projectEntry.score + 10 });
+      }
+    }
+    if (!pairs.length) for (const projectEntry of matchedProjects) pairs.push({ project: projectEntry.target, score: projectEntry.score });
+  } else if (devices.size) {
+    for (const deviceEntry of devices.values()) pairs.push({ device: deviceEntry.target, score: deviceEntry.score });
+  } else {
+    pairs.push({ score: 0 });
+  }
+
+  pairs.sort((a, b) => b.score - a.score
+    || Number(!!b.device?.local) - Number(!!a.device?.local)
+    || (a.device?.slug ?? "").localeCompare(b.device?.slug ?? "")
+    || (a.project?.slug ?? "").localeCompare(b.project?.slug ?? ""));
+
+  const proposals: TaskDraftProposal[] = [];
+  const seen = new Set<string>();
+  for (const pair of pairs) {
+    const key = `device:${pair.device?.slug ?? ""}|project:${pair.project?.slug ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    proposals.push({
+      key,
+      title: taskTitleFromDescription(source, titleTargets),
+      ...(pair.device ? { device: pair.device } : {}),
+      ...(pair.project ? { project: pair.project } : {}),
+      score: pair.score,
+    });
+    if (proposals.length >= limit) break;
+  }
+  return proposals;
+}

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HubTaskProviders } from "../src/hub/task-providers.js";
-import { matchTaskTargets } from "../client/src/task-providers.js";
+import { matchTaskTargets, proposeTaskDrafts, taskTitleFromDescription } from "../client/src/task-providers.js";
 import type { TaskProviderCatalog } from "../src/client-protocol/task-providers.js";
 
 async function directory(): Promise<string> { return mkdtemp(path.join(os.tmpdir(), "task-providers-")); }
@@ -119,5 +119,61 @@ describe("target matching", () => {
     // Thirteen devices, all of them, with the local machine first.
     expect(matchTaskTargets(wide, "").devices).toHaveLength(13);
     expect(matchTaskTargets(wide, "").devices[0].slug).toBe("win-t2530j3");
+  });
+});
+
+describe("natural-language task proposals", () => {
+  const catalog: TaskProviderCatalog = {
+    providers: [], targetProviderId: "board", fetchedAt: 0,
+    devices: [
+      { kind: "device", slug: "local-box", name: "Local Box", aliases: [], note: "", devices: [], local: true },
+      { kind: "device", slug: "srv-alpha", name: "Alpha 服务器", aliases: ["alpha", "阿尔法"], note: "测试机", devices: [], local: false },
+      { kind: "device", slug: "srv-beta", name: "Beta 服务器", aliases: ["beta"], note: "", devices: [], local: false },
+    ],
+    projects: [
+      { kind: "project", slug: "billing", name: "计费系统", aliases: ["bill"], note: "", devices: ["local-box", "srv-alpha"] },
+      { kind: "project", slug: "portal", name: "门户站点", aliases: ["portal"], note: "", devices: ["srv-beta"] },
+      { kind: "project", slug: "billing-report", name: "计费报表", aliases: ["报告"], note: "", devices: ["srv-alpha"] },
+    ],
+  };
+
+  it("matches device and project from a sentence and strips them from the title", () => {
+    const proposals = proposeTaskDrafts(catalog, "请帮我在 Alpha 服务器上修复 billing 的登录问题");
+    expect(proposals[0]).toMatchObject({ device: { slug: "srv-alpha" }, project: { slug: "billing" } });
+    expect(proposals[0].title).toBe("修复登录问题");
+  });
+
+  it("ranks several compatible alternatives and keeps the local machine as a fallback", () => {
+    const proposals = proposeTaskDrafts(catalog, "把 billing 的登录问题修一下");
+    expect(proposals).toHaveLength(3);
+    expect(new Set(proposals.map(proposal => proposal.key)).size).toBe(3);
+    expect(proposals[0].project?.slug).toBe("billing");
+    expect(["local-box", "srv-alpha"]).toContain(proposals[0].device?.slug);
+    for (const proposal of proposals) {
+      if (proposal.project?.devices.length && proposal.device) {
+        expect(proposal.project.devices).toContain(proposal.device.slug);
+      }
+    }
+    expect(proposals.some(proposal => proposal.project?.slug === "billing-report")).toBe(true);
+  });
+
+  it("falls back to the local device and uses a clarification only for matching", () => {
+    expect(proposeTaskDrafts(catalog, "修复登录问题")).toEqual([
+      expect.objectContaining({ device: expect.objectContaining({ slug: "local-box" }), title: "修复登录问题", score: 0 }),
+    ]);
+    expect(proposeTaskDrafts(catalog, "修复登录问题")[0].project).toBeUndefined();
+    const clarified = proposeTaskDrafts(catalog, "修复登录问题", { extraText: "在 portal 上做" });
+    expect(clarified[0]).toMatchObject({ device: { slug: "srv-beta" }, project: { slug: "portal" }, title: "修复登录问题" });
+  });
+
+  it("matches local synonyms and returns no proposal when no target exists", () => {
+    const proposals = proposeTaskDrafts(catalog, "帮我在本机修复 billing 登录");
+    expect(proposals[0]).toMatchObject({ device: { slug: "local-box" }, project: { slug: "billing" }, title: "修复登录" });
+    expect(proposeTaskDrafts({ providers: [], targetProviderId: null, fetchedAt: 0, devices: [], projects: [] }, "修个东西")).toEqual([]);
+  });
+
+  it("bounds the title but keeps the whole sentence available separately", () => {
+    const long = "修".repeat(260);
+    expect(taskTitleFromDescription(long)).toHaveLength(200);
   });
 });
