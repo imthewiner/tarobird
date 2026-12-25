@@ -1,10 +1,13 @@
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HubTaskProviders } from "../src/hub/task-providers.js";
+import { HubServer } from "../src/hub/server.js";
+import { bootstrapTrusted, deviceFields, loginFor, testDevice } from "./helpers/pairing-invite.js";
+import { SERVER_CAPABILITIES } from "../src/client-protocol/index.js";
 import { matchTaskTargets, proposeTaskDrafts, taskTitleFromDescription } from "../client/src/task-providers.js";
-import type { TaskProviderCatalog } from "../src/client-protocol/task-providers.js";
+import type { TaskProviderAction, TaskProviderCatalog } from "../src/client-protocol/task-providers.js";
 
 async function directory(): Promise<string> { return mkdtemp(path.join(os.tmpdir(), "task-providers-")); }
 
@@ -163,6 +166,200 @@ describe("task providers", () => {
     await hub.update({ requestId: "r1", providers: [provider] });
     await expect(hub.tasks({ providerId: "board" })).rejects.toMatchObject({ code: "task_provider_unauthorized" });
     await expect(hub.taskDetail({ providerId: "board", id: "T-0001" })).rejects.toMatchObject({ code: "task_provider_unauthorized" });
+  });
+
+  it("normalizes a run transcript, pending form and live metadata", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      const target = String(url);
+      urls.push(target);
+      if (target.endsWith("/api/tasks/T-0120/run")) return new Response(JSON.stringify({
+        run: {
+          status: "waiting_input", bot: "worker-a", session_id: "ses_abc", mode: "session",
+          started_at: "2026-12-25T00:00:00.000Z", workdir: "/work/tarobird",
+          changed_files: ["src/a.ts", "src/b.ts"], last_line: "等待回答",
+          transcript: [
+            { t: "user", text: "先检查登录", done: true, private: "drop" },
+            { t: "reason", text: "先看路由", done: true },
+            { t: "step", n: 1 },
+            { t: "text", text: "发现两个问题", done: false },
+            { t: "tool", id: "call_1", name: "bash", status: "completed", input: { command: "git status" }, output: "clean", secret: "drop" },
+            { t: "tool", id: "call_big", name: "bash", status: "completed", input: { command: "x".repeat(2500) }, output: "ok" },
+            { t: "question", id: "frm_1", title: "请选择", fields: [{ key: "choice", title: "方案", type: "multiselect", options: [{ label: "方案 A", value: "a", description: "推荐" }], custom: true }], state: "pending" },
+            { t: "permission", id: "per_1", action: "edit", resources: ["src/a.ts"], message: "允许修改？", state: "pending" },
+            { t: "unknown", text: "drop" },
+            { t: "error", message: "一个小错误" },
+          ],
+          pending: { kind: "form", id: "frm_1", title: "请选择", fields: [{ key: "choice", title: "方案", type: "multiselect", options: [{ label: "方案 A", value: "a", description: "推荐" }], custom: true }] },
+          waiting_input: true,
+        },
+        alive: true, idle_seconds: 7, source: "client", tail: "最近输出\n等待回答",
+      }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    }));
+    const dir = await directory(), hub = new HubTaskProviders(dir);
+    await hub.update({ requestId: "r1", providers: [provider] });
+    urls.length = 0;
+    // providerId omitted: the Host uses its first enabled provider.
+    const result = await hub.taskRun({ id: "T-0120" });
+    expect(urls).toEqual([`${provider.baseUrl}/api/tasks/T-0120/run`]);
+    expect(result).toMatchObject({ providerId: "board", providerName: "任务看板", taskId: "T-0120" });
+    expect(result.run).toMatchObject({
+      status: "waiting_input", sessionId: "ses_abc", mode: "session", workdir: "/work/tarobird",
+      changedFiles: ["src/a.ts", "src/b.ts"], changedCount: 2, alive: true, waitingInput: true,
+      idleSeconds: 7, source: "client", tail: "最近输出\n等待回答",
+      pending: { kind: "form", id: "frm_1", title: "请选择" },
+    });
+    expect(result.run?.transcript).toHaveLength(9);
+    expect(result.run?.transcript[0]).toEqual({ t: "user", text: "先检查登录", done: true });
+    expect(result.run?.transcript[4]).toMatchObject({ t: "tool", id: "call_1", name: "bash", status: "completed", input: { command: "git status" }, output: "clean" });
+    expect(JSON.stringify(result.run?.transcript[4])).not.toContain("secret");
+    expect((result.run?.transcript[5] as { input?: Record<string, unknown> }).input?.summary).toHaveLength(2000);
+    expect(result.run?.transcript[6]).toMatchObject({ t: "question", id: "frm_1", fields: [{ key: "choice", type: "multiselect", options: [{ label: "方案 A", value: "a", description: "推荐" }], custom: true }] });
+    expect(result.run?.transcript[7]).toMatchObject({ t: "permission", id: "per_1", action: "edit", resources: ["src/a.ts"], message: "允许修改？" });
+    expect(result.run?.pending?.kind).toBe("form");
+  });
+
+  it("normalizes a pending permission and caps oversized transcripts", async () => {
+    const many = Array.from({ length: 450 }, (_, index) => ({ t: "text", text: `part-${index}`, done: true }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith("/api/tasks/T-0121/run")) return new Response(JSON.stringify({
+        run: {
+          status: "waiting_input", transcript: many,
+          pending: { kind: "permission", id: "per_2", action: "bash", resources: ["rm -rf tmp"], message: "允许执行？" },
+        },
+        alive: true, tail: "tail",
+      }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    }));
+    const dir = await directory(), hub = new HubTaskProviders(dir);
+    await hub.update({ requestId: "r1", providers: [provider] });
+    const result = await hub.taskRun({ providerId: "board", id: "T-0121" });
+    expect(result.run?.transcript).toHaveLength(400);
+    expect(result.run?.transcript[0]).toMatchObject({ text: "part-50" });
+    expect(result.run?.pending).toEqual({ kind: "permission", id: "per_2", action: "bash", resources: ["rm -rf tmp"], message: "允许执行？" });
+  });
+
+  it("maps every task action to the tracker endpoints and returns the updated task", async () => {
+    const requests: Array<{ url: string; method: string; body?: unknown; auth?: string }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const target = String(url);
+      if (init?.method && init.method !== "GET") {
+        requests.push({ url: target, method: init.method, body: init.body ? JSON.parse(String(init.body)) : undefined, auth: new Headers(init.headers).get("authorization") ?? undefined });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (target.includes("/api/tasks/T-0120?")) return new Response(JSON.stringify({
+        id: "T-0120", title: "更新后的任务", status: "review", priorityLabel: "P1", body: "说明", result: "结果",
+        device: "local-box", project: "portal", updated_at: "2026-12-25T01:00:00.000Z", tags: ["a"],
+        events: [{ actor: "owner", action: "done", detail: "通过", at: "2026-12-25T01:00:00.000Z" }],
+        events_total: 1, events_truncated: false,
+      }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    }));
+    const dir = await directory(), hub = new HubTaskProviders(dir);
+    await hub.update({ requestId: "r1", providers: [provider] });
+    const cases: Array<{ action: TaskProviderAction; suffix: string; method: string; body?: unknown }> = [
+      { action: { type: "answer", text: "继续修复" }, suffix: "/answer", method: "POST", body: { text: "继续修复" } },
+      { action: { type: "comment", text: "备注" }, suffix: "/comment", method: "POST", body: { text: "备注" } },
+      { action: { type: "transition", action: "done", note: "验收通过" }, suffix: "/done", method: "POST", body: { note: "验收通过" } },
+      { action: { type: "transition", action: "reopen" }, suffix: "/reopen", method: "POST", body: {} },
+      { action: { type: "transition", action: "release" }, suffix: "/release", method: "POST", body: {} },
+      { action: { type: "interact", kind: "form", payload: { formID: "frm_1", answer: { choice: "a" } } }, suffix: "/interact", method: "POST", body: { kind: "form", payload: { formID: "frm_1", answer: { choice: "a" } } } },
+      { action: { type: "interact", kind: "permission", payload: { requestID: "per_1", decision: "always" } }, suffix: "/interact", method: "POST", body: { kind: "permission", payload: { requestID: "per_1", decision: "always" } } },
+      { action: { type: "interact", kind: "prompt", payload: { text: "还有一点" } }, suffix: "/interact", method: "POST", body: { kind: "prompt", payload: { text: "还有一点" } } },
+      { action: { type: "interact", kind: "interrupt", payload: { mode: "release" } }, suffix: "/interact", method: "POST", body: { kind: "interrupt", payload: { mode: "release" } } },
+      { action: { type: "stop", mode: "cancel" }, suffix: "/stop", method: "POST", body: { mode: "cancel" } },
+      { action: { type: "claim" }, suffix: "/claim", method: "POST", body: { actor: "tarobird" } },
+      { action: { type: "claim", bot: "worker-b" }, suffix: "/claim", method: "POST", body: { bot: "worker-b", actor: "worker-b" } },
+      { action: { type: "update", patch: { title: "新标题", due: "2026-12-31", priority: "P1", tags: ["a", "b"], bot: "worker-b", hidden: true, result: "完成" } }, suffix: "", method: "PATCH", body: { title: "新标题", due_at: "2026-12-31", priority: "P1", tags: ["a", "b"], bot: "worker-b", hidden: true, result: "完成" } },
+    ];
+    for (const testCase of cases) {
+      requests.length = 0;
+      const result = await hub.taskAction({ providerId: "board", id: "T-0120", action: testCase.action });
+      expect(result.task).toMatchObject({ id: "T-0120", title: "更新后的任务", status: "review", priority: "P1", result: "结果" });
+      expect(result.events).toHaveLength(1);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({ url: `${provider.baseUrl}/api/tasks/T-0120${testCase.suffix}`, method: testCase.method, auth: "Bearer secret-token" });
+      expect(requests[0]!.body).toEqual(testCase.body);
+    }
+  });
+
+  it("maps tracker action failures and missing providers to HubError codes", async () => {
+    const status = { code: 400, body: { error: "任务不在执行中" } };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(status.body), { status: status.code })));
+    const dir = await directory(), hub = new HubTaskProviders(dir);
+    await hub.update({ requestId: "r1", providers: [provider] });
+    await expect(hub.taskAction({ providerId: "board", id: "T-0120", action: { type: "answer", text: "x" } })).rejects.toMatchObject({ code: "task_provider_rejected", message: expect.stringContaining("任务不在执行中") });
+    status.code = 401;
+    await expect(hub.taskAction({ providerId: "board", id: "T-0120", action: { type: "answer", text: "x" } })).rejects.toMatchObject({ code: "task_provider_unauthorized" });
+    status.code = 404;
+    await expect(hub.taskRun({ providerId: "board", id: "T-0120" })).rejects.toMatchObject({ code: "task_provider_not_found" });
+    await expect(hub.taskRun({ providerId: "missing", id: "T-0120" })).rejects.toMatchObject({ code: "task_provider_not_found" });
+    await hub.update({ requestId: "r2", providers: [{ ...provider, enabled: false }] });
+    await expect(hub.taskRun({ providerId: "board", id: "T-0120" })).rejects.toMatchObject({ code: "task_provider_disabled" });
+    await expect(hub.taskAction({ providerId: "board", id: "T-0120", action: { type: "claim" } })).rejects.toMatchObject({ code: "task_provider_disabled" });
+  });
+
+  it("advertises the actions capability and serves owner-only run/action routes with strict validation", async () => {
+    const originalFetch = globalThis.fetch.bind(globalThis);
+    const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const target = String(url);
+      if (init?.method === "POST" && target.includes("/api/tasks/T-0120/answer")) {
+        calls.push({ url: target, method: "POST", body: JSON.parse(String(init.body)) });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (target.endsWith("/api/tasks/T-0120/run")) return new Response(JSON.stringify({ run: { status: "running", transcript: [{ t: "text", text: "运行中", done: true }] }, alive: true, tail: "运行中" }), { status: 200 });
+      if (target.includes("/api/tasks/T-0120?")) return new Response(JSON.stringify({ id: "T-0120", title: "路由测试", status: "review", priorityLabel: "P2", body: "", result: "", tags: [], events: [], events_total: 0, events_truncated: false }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    }));
+    expect(SERVER_CAPABILITIES).toContain("tasks.providers.actions.v1");
+    const root = await mkdtemp(path.join(os.tmpdir(), "task-routes-"));
+    const hub = await HubServer.start({ stateDir: root });
+    const device = testDevice("route-device");
+    await bootstrapTrusted(hub.auth, deviceFields(device));
+    const { token } = await loginFor(hub.auth, device);
+    const api = async (route: string, init?: { method?: string; body?: unknown }) => {
+      const response = await originalFetch(`${hub.url}${route}`, {
+        method: init?.method ?? "GET",
+        headers: { authorization: `Bearer ${token}`, ...(init?.body === undefined ? {} : { "content-type": "application/json" }) },
+        body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+      });
+      const body = await response.json().catch(() => undefined) as Record<string, any>;
+      return { status: response.status, body };
+    };
+    try {
+      const settings = await api("/api/task-providers/settings", { method: "PUT", body: { requestId: "r1", providers: [provider] } });
+      expect(settings.status).toBe(200);
+      const run = await api("/api/task-providers/task/run?providerId=board&id=T-0120");
+      expect(run.status).toBe(200);
+      expect(run.body.providerId).toBe("board");
+      expect(run.body.run.transcript).toHaveLength(1);
+      const action = await api("/api/task-providers/task/action", { method: "POST", body: { providerId: "board", id: "T-0120", action: { type: "answer", text: "继续" } } });
+      expect(action.status).toBe(200);
+      expect(action.body.task.id).toBe("T-0120");
+      expect(calls).toEqual([{ url: `${provider.baseUrl}/api/tasks/T-0120/answer`, method: "POST", body: { text: "继续" } }]);
+      // Strict query/body validation.
+      expect((await api("/api/task-providers/task/run?providerId=board&id=T-0120&extra=1")).status).toBe(400);
+      expect((await api("/api/task-providers/task/run?providerId=board")).status).toBe(400);
+      expect((await api("/api/task-providers/task/run?providerId=bad!&id=T-0120")).status).toBe(400);
+      expect((await api("/api/task-providers/task/action", { method: "POST", body: { providerId: "board", id: "T-0120", action: { type: "answer", text: "x".repeat(20001) } } })).status).toBe(400);
+      expect((await api("/api/task-providers/task/action", { method: "POST", body: { providerId: "board", id: "T-0120", action: { type: "stop", mode: "other" } } })).status).toBe(400);
+      expect((await api("/api/task-providers/task/action", { method: "POST", body: { providerId: "board", id: "T-0120", action: { type: "update", patch: {} } } })).status).toBe(400);
+      expect((await api("/api/task-providers/task/action", { method: "POST", body: { providerId: "board", id: "T-0120", action: { type: "answer", text: "ok" }, extra: true } })).status).toBe(400);
+      // Missing or disabled provider.
+      expect((await api("/api/task-providers/task/run?providerId=missing&id=T-0120")).status).toBe(404);
+      expect((await api("/api/task-providers/settings", { method: "PUT", body: { requestId: "r2", providers: [{ ...provider, enabled: false }] } })).status).toBe(200);
+      expect((await api("/api/task-providers/task/run?id=T-0120")).status).toBe(404);
+      expect((await api("/api/task-providers/task/action", { method: "POST", body: { providerId: "board", id: "T-0120", action: { type: "claim" } } })).status).toBe(409);
+      // Owner only.
+      await hub.store.db.run("UPDATE users SET role='member' WHERE id='owner'");
+      expect((await api("/api/task-providers/task/run?providerId=board&id=T-0120")).status).toBe(403);
+      expect((await api("/api/task-providers/task/action", { method: "POST", body: { providerId: "board", id: "T-0120", action: { type: "answer", text: "ok" } } })).status).toBe(403);
+    } finally {
+      await hub.close();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

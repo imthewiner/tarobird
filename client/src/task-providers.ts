@@ -1,8 +1,9 @@
 import type { HubConnection } from "./connection.js";
 import {
-  taskDispatchResultSchema, taskProviderCatalogSchema, taskProviderTaskDetailResponseSchema,
-  taskProviderTasksSchema, taskTitleMaxLength,
-  type TaskDispatchInput, type TaskDispatchResult, type TaskProviderCatalog, type TaskProviderTaskDetailResponse,
+  taskDispatchResultSchema, taskProviderActionSchema, taskProviderCatalogSchema, taskProviderTaskDetailResponseSchema,
+  taskProviderTaskRunResponseSchema, taskProviderTasksSchema, taskTitleMaxLength,
+  type TaskDispatchInput, type TaskDispatchResult, type TaskProviderAction, type TaskProviderCatalog,
+  type TaskProviderTaskDetailResponse, type TaskProviderTaskRunResponse,
   type TaskProviderTasks, type TaskProviderTasksQuery, type TaskTarget,
 } from "../../src/client-protocol/task-providers.js";
 
@@ -34,6 +35,21 @@ export async function loadProviderTasks(connection: HubConnection, query: TaskPr
 export async function loadProviderTaskDetail(connection: HubConnection, providerId: string, id: string, signal: AbortSignal): Promise<TaskProviderTaskDetailResponse> {
   const params = new URLSearchParams({ providerId, id });
   return taskProviderTaskDetailResponseSchema.parse(await connection.http(`/api/task-providers/task?${params.toString()}`, { signal }));
+}
+
+export async function loadProviderTaskRun(connection: HubConnection, providerId: string | undefined, id: string, signal: AbortSignal): Promise<TaskProviderTaskRunResponse> {
+  const params = new URLSearchParams({ id });
+  if (providerId) params.set("providerId", providerId);
+  return taskProviderTaskRunResponseSchema.parse(await connection.http(`/api/task-providers/task/run?${params.toString()}`, { signal }));
+}
+
+export async function sendProviderTaskAction(connection: HubConnection, providerId: string | undefined, id: string, action: TaskProviderAction, signal: AbortSignal): Promise<TaskProviderTaskDetailResponse> {
+  const parsed = taskProviderActionSchema.parse(action);
+  return taskProviderTaskDetailResponseSchema.parse(await connection.http("/api/task-providers/task/action", {
+    method: "POST",
+    signal,
+    body: JSON.stringify({ ...(providerId ? { providerId } : {}), id, action: parsed }),
+  }));
 }
 
 export const taskTargetLabel = (target: TaskTarget) => {

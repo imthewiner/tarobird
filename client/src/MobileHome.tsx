@@ -95,6 +95,8 @@ export type MobileHomeProps = {
   open: (kind: MobileOpenTarget) => void;
   openPluginContribution?: (pluginId: string, contributionId: string, kind: "workbench-item" | "side-panel", title: string) => void;
   taskBoardAvailable?: boolean;
+  /** Opt-in external task group for the phone inbox, provided by the workspace. */
+  externalTasks?: ReactNode;
   searchHistory: (query: string, hostId?: string) => void;
   inbox?: MobileInboxState;
   updateInbox?: (value: MobileInboxState) => void;
@@ -473,7 +475,7 @@ type PaneProps = MobileHomeProps & {
 };
 
 function MessagesPane({
-  hosts, registeredHostCount, rows, workingRows, hiddenConversations, searchHost, needle, query, filter, locale, select, newChat, settingsBot, create, open, searchHistory, botScope, hostFilterName, clearHostFilter, botCounts, browseBot, openActions, groupByHost = false, showDisconnectedBots = false, visible: paneVisible = true, preview = false,
+  hosts, registeredHostCount, rows, workingRows, hiddenConversations, searchHost, needle, query, filter, locale, select, newChat, settingsBot, create, open, searchHistory, botScope, hostFilterName, clearHostFilter, botCounts, browseBot, openActions, groupByHost = false, showDisconnectedBots = false, visible: paneVisible = true, preview = false, externalTasks,
 }: PaneProps) {
   useHostFolderUpdates(hosts);
   const crossHostOrder = useCrossHostFolderOrder();
@@ -579,6 +581,7 @@ function MessagesPane({
           </ul>
         </section>
       )}
+      {!preview && paneVisible && externalTasks && !botScope && filter === 'all' && !needle && externalTasks}
       {bots.length > 0 && visible.length > 0 && <SectionHead title={t('会话')}/>}
       {globalRows.length > 0 && <GlobalPinSection>{renderList(globalRows, multiHost && !botScope)}</GlobalPinSection>}
       {/* Folders keep their owning host, just like the desktop combined list.

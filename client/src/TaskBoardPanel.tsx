@@ -9,8 +9,8 @@ import type {
 } from "../../src/client-protocol/task-providers.js";
 import type { HubConnection } from "./connection.js";
 import { CreationDialog } from "./CreationDialog.js";
-import { HubHttpError } from "./http-error.js";
-import { localeIntlTag, t, useLocale } from "./i18n.js";
+import { t, useLocale } from "./i18n.js";
+import { durationText, eventActionLabel, runStatusLabel, statusLabel, taskErrorText, taskMatchesQuery, taskTimeText as timeText } from "./task-board-common.js";
 import { loadProviderTaskDetail, loadProviderTasks, loadTaskCatalog } from "./task-providers.js";
 import "./task-board.css";
 
@@ -20,93 +20,10 @@ const FILTERS: readonly TaskFilter[] = ["all", "doing", "todo", "review", "atten
 const LIST_POLL_MS = 15_000;
 const DETAIL_POLL_MS = 6_000;
 
-function taskErrorText(error: unknown, operation: "list" | "detail" | "catalog"): string {
-  const code = error instanceof HubHttpError ? error.code : "";
-  if (code === "task_provider_unauthorized") return t("任务源令牌无效或已过期，请到设置 → 任务源更新。");
-  if (code === "task_provider_unreachable" || code === "task_provider_timeout") return t("无法连接任务源，请检查网络与看板地址。");
-  if (code === "task_provider_not_found" || code === "task_provider_disabled") return t("任务源不存在或已停用，请到设置 → 任务源检查。");
-  if (code === "task_provider_rejected") return t("任务源拒绝了请求，请检查任务状态或看板日志。");
-  if (operation === "detail") return t("无法读取任务详情，请稍后重试。");
-  if (operation === "catalog") return t("无法读取任务源设置，请检查连接后重试。");
-  return t("无法读取任务，请检查任务源连接后重试。");
-}
-
-function statusLabel(status: string): string {
-  switch (status) {
-    case "todo": return t("待办");
-    case "doing": return t("进行中");
-    case "review": return t("待验收");
-    case "done": return t("已完成");
-    case "failed": return t("失败");
-    case "blocked": return t("受阻");
-    case "cancelled": return t("已取消");
-    default: return status || t("未知");
-  }
-}
-
-function eventActionLabel(action: string): string {
-  switch (action) {
-    case "create": return t("创建");
-    case "claim": return t("领取");
-    case "progress": return t("进度");
-    case "heartbeat": return t("心跳");
-    case "comment": return t("评论");
-    case "review": return t("提交验收");
-    case "done": return t("完成");
-    case "failed": return t("失败");
-    case "blocked": return t("受阻");
-    case "cancelled": return t("取消");
-    case "release": return t("释放");
-    case "reopen": return t("重新打开");
-    case "lease_expired": return t("租约过期");
-    case "recur": return t("周期续期");
-    default: return action;
-  }
-}
-
-function runStatusLabel(status: string): string {
-  switch (status) {
-    case "running": return t("运行中");
-    case "starting": return t("启动中");
-    case "waiting": return t("等待中");
-    case "review": return t("待验收");
-    case "done": return t("已完成");
-    case "failed": return t("失败");
-    case "blocked": return t("受阻");
-    case "cancelled": return t("已取消");
-    default: return status ? statusLabel(status) : status;
-  }
-}
-
-function timeText(value: string, locale: ReturnType<typeof useLocale>): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(localeIntlTag(locale), { dateStyle: "short", timeStyle: "short" }).format(date);
-}
-
-function durationText(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const rest = total % 60;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  if (minutes > 0) return `${minutes}m ${rest}s`;
-  return `${rest}s`;
-}
-
 function matchesFilter(task: TaskProviderTask, filter: TaskFilter): boolean {
   if (filter === "all") return true;
   if (filter === "attention") return task.status === "blocked" || task.status === "failed";
   return task.status === filter;
-}
-
-function taskMatchesQuery(task: TaskProviderTask, query: string): boolean {
-  if (!query) return true;
-  const haystack = [task.id, task.title, task.device, task.project, task.runDevice, task.bot, task.owner, ...task.tags]
-    .join("\n")
-    .toLocaleLowerCase();
-  return query.split(/\s+/).filter(Boolean).every(word => haystack.includes(word));
 }
 
 export function TaskBoardPanel({ connection, close }: { connection: HubConnection; close: () => void }) {

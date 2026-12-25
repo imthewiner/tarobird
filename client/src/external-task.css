@@ -1,0 +1,420 @@
+/* External task rows and the session-style task view. These classes are kept
+   separate from native conversation rows and messages so an external tracker
+   task is never mistaken for a local Bot conversation. */
+
+/* ---------- Main-list group ---------- */
+.external-tasks-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.external-tasks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 6px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.external-tasks-heading { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.external-tasks-heading > small {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.external-tasks-tools { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.external-tasks-refresh {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.external-tasks-refresh:hover:not(:disabled) { background: var(--surface); color: var(--text); }
+.external-tasks-refresh:focus-visible, .external-task-row:focus-visible, .external-tasks-more:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.external-tasks-loading, .external-tasks-empty, .external-tasks-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 7px 6px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.external-tasks-error { color: var(--red); align-items: flex-start; flex-wrap: wrap; }
+.external-tasks-error button { border: 0; background: transparent; color: var(--accent); font-size: 12px; padding: 0; }
+.external-task-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 7px 8px 9px;
+  border: 1px dashed transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.external-task-row:hover { background: var(--surface); border-color: var(--border); }
+.external-task-row.is-selected { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); border-style: solid; }
+.external-task-rail {
+  position: absolute;
+  left: 1px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+.external-task-row.is-doing .external-task-rail { background: var(--accent); }
+.external-task-row.is-review .external-task-rail { background: var(--orange); }
+.external-task-row.is-done .external-task-rail { background: var(--green); }
+.external-task-row.is-failed .external-task-rail, .external-task-row.is-blocked .external-task-rail { background: var(--red); }
+.external-task-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.external-task-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.external-task-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+.external-task-status > i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.external-task-status.is-doing { background: var(--accent-soft); color: var(--accent); }
+.external-task-status.is-review { background: var(--orange-soft); color: var(--orange); }
+.external-task-status.is-done { background: var(--green-soft); color: var(--green); }
+.external-task-status.is-failed, .external-task-status.is-blocked { background: var(--red-soft); color: var(--red); }
+.external-task-id { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.external-task-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.external-task-time { margin-left: auto; flex: none; color: var(--muted); font-size: 10px; white-space: nowrap; }
+.external-task-title {
+  display: block;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.external-task-meta { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 10.5px; line-height: 1.45; }
+.external-task-meta > span { display: inline-flex; align-items: center; gap: 3px; min-width: 0; white-space: nowrap; }
+.external-task-meta svg { flex: none; }
+.external-task-run { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.external-task-chevron { flex: none; align-self: center; color: var(--muted); opacity: .55; }
+.external-task-row.is-selected .external-task-chevron { color: var(--accent); opacity: 1; }
+.external-tasks-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin-top: 3px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+}
+.external-tasks-more:hover { background: var(--surface); color: var(--text); }
+.external-tasks-section.is-mobile { padding: 4px 12px 10px; border-bottom: 1px solid var(--border); }
+.external-tasks-section.is-mobile .external-task-row { padding: 10px 8px 10px 10px; }
+.external-tasks-section.is-mobile .external-task-title { font-size: 14px; }
+.external-tasks-section.is-mobile .external-task-meta { font-size: 12px; }
+
+/* ---------- Task conversation view ---------- */
+.external-task-conversation {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+.etc-header {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 20px 12px;
+  border-bottom: 1px solid var(--border);
+  border-top: 3px solid var(--accent);
+  background: var(--surface);
+}
+.etc-back, .etc-icon-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+}
+.etc-back:hover, .etc-icon-button:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
+.etc-back:focus-visible, .etc-icon-button:focus-visible, .etc-button:focus-visible, .etc-option:focus-visible, .etc-jump:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.etc-icon-button:disabled, .etc-button:disabled, .etc-option:disabled { opacity: .55; cursor: default; }
+.etc-title { flex: 1; min-width: 0; }
+.etc-kicker { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.etc-kicker-badge { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
+.etc-provider { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.etc-task-id { padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); font-variant-numeric: tabular-nums; }
+.etc-title h1 { margin: 3px 0 5px; font-size: 17px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.etc-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 11px; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+.etc-facts > span { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.etc-status { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 11px; font-weight: 650; }
+.etc-status > i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.etc-status.is-doing { background: var(--accent-soft); color: var(--accent); }
+.etc-status.is-review { background: var(--orange-soft); color: var(--orange); }
+.etc-status.is-done { background: var(--green-soft); color: var(--green); }
+.etc-status.is-failed, .etc-status.is-blocked { background: var(--red-soft); color: var(--red); }
+.etc-header-actions { flex: none; display: flex; align-items: center; gap: 6px; }
+.etc-waiting { display: inline-flex; align-items: center; gap: 5px; color: var(--orange); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.etc-waiting > i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: etc-pulse 1.4s ease-in-out infinite; }
+@keyframes etc-pulse { 50% { opacity: .35; } }
+.etc-body { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; padding: 12px 20px 14px; gap: 8px; }
+.etc-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  flex: none;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.etc-alert.is-soft { background: var(--orange-soft); color: var(--orange); }
+.etc-alert svg { flex: none; margin-top: 2px; }
+.etc-alert button { margin-left: auto; border: 0; background: transparent; color: inherit; text-decoration: underline; font-size: 12px; padding: 0; }
+.etc-loading { display: flex; align-items: center; gap: 8px; margin: 0; padding: 20px 4px; color: var(--muted); font-size: 13px; }
+.etc-brief { flex: none; display: flex; flex-direction: column; gap: 5px; max-height: 23vh; overflow: auto; padding: 2px 1px; }
+.etc-brief-block { border: 1px solid var(--border); border-radius: 9px; background: var(--surface); padding: 7px 10px; }
+.etc-brief-block > summary { cursor: pointer; color: var(--muted); font-size: 11.5px; font-weight: 650; }
+.etc-brief-block.is-result { border-left: 3px solid var(--green); }
+.etc-brief-text { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.65; }
+.etc-transcript-scroll {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--raised);
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  outline: none;
+}
+.etc-transcript-scroll:focus-visible { border-color: var(--focus); }
+.etc-transcript { display: flex; flex-direction: column; gap: 9px; max-width: 980px; margin: 0 auto; padding: 14px 16px 18px; }
+.etc-tail {
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.etc-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 36px 16px; color: var(--muted); text-align: center; font-size: 12.5px; }
+.etc-empty strong { color: var(--text); font-size: 13.5px; }
+.etc-empty p { margin: 0; }
+.etc-part { min-width: 0; overflow-wrap: anywhere; }
+.etc-step { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 10.5px; }
+.etc-step::before, .etc-step::after { content: ""; height: 1px; flex: 1; background: var(--border); }
+.etc-user { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.etc-user-tag { color: var(--muted); font-size: 10.5px; font-weight: 600; }
+.etc-user-text {
+  max-width: min(88%, 680px);
+  padding: 9px 12px;
+  border: 1px solid var(--self-message-border);
+  border-radius: 10px 10px 3px 10px;
+  background: var(--self-message-bg);
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.etc-text { font-size: 13px; line-height: 1.65; }
+.etc-text.is-streaming::after { content: ""; display: inline-block; width: 6px; height: 13px; margin-left: 3px; vertical-align: -2px; background: var(--accent); animation: etc-blink 1s steps(2, start) infinite; }
+@keyframes etc-blink { to { visibility: hidden; } }
+.etc-reason { border: 1px dashed var(--border); border-radius: 8px; padding: 7px 10px; background: var(--surface); }
+.etc-reason > summary { display: flex; align-items: center; gap: 5px; cursor: pointer; color: var(--muted); font-size: 11.5px; font-weight: 600; list-style: none; }
+.etc-reason > summary::-webkit-details-marker { display: none; }
+.etc-reason > summary svg { transition: transform var(--t-fast) var(--ease); }
+.etc-reason[open] > summary svg { transform: rotate(90deg); }
+.etc-reason em { font-style: normal; font-weight: 400; color: var(--accent); margin-left: 4px; }
+.etc-reason > pre { margin: 8px 0 0; white-space: pre-wrap; color: var(--muted); font-family: inherit; font-size: 12px; line-height: 1.6; }
+.etc-tool { border: 1px solid var(--border); border-left: 3px solid var(--border-strong); border-radius: 8px; padding: 8px 10px; background: var(--surface); }
+.etc-tool.is-running, .etc-tool.is-streaming { border-left-color: var(--accent); }
+.etc-tool.is-completed { border-left-color: var(--green); }
+.etc-tool.is-error { border-left-color: var(--red); }
+.etc-tool-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.etc-tool-head strong { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.etc-tool-status { margin-left: auto; flex: none; color: var(--muted); font-size: 11px; }
+.etc-tool-arg { margin-top: 4px; color: var(--muted); font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.etc-tool-output { margin-top: 6px; }
+.etc-tool-output > summary { cursor: pointer; color: var(--muted); font-size: 11px; }
+.etc-tool-output > pre { margin: 6px 0 0; padding: 8px; border-radius: 6px; background: var(--bg); font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+.etc-error { display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border-radius: 8px; background: var(--red-soft); color: var(--red); font-size: 12.5px; line-height: 1.55; }
+.etc-error svg { flex: none; margin-top: 2px; }
+.etc-question, .etc-permission { border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-left: 4px solid var(--accent); border-radius: 10px; padding: 11px 12px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
+.etc-permission { border-left-color: var(--orange); }
+.etc-card-title { font-size: 13px; font-weight: 650; line-height: 1.45; }
+.etc-card-done, .etc-muted { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.etc-card-error { margin: 0; color: var(--red); font-size: 12px; }
+.etc-field { display: flex; flex-direction: column; gap: 4px; }
+.etc-field-label { font-size: 12px; font-weight: 600; }
+.etc-field-desc { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.etc-field-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.etc-option { min-height: 30px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--text); font-size: 12px; }
+.etc-option.is-selected { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.etc-field-custom { min-height: 32px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font-size: 12.5px; }
+.etc-field-custom:focus, .etc-composer textarea:focus, .etc-composer input:focus { border-color: var(--focus); box-shadow: 0 0 0 3px var(--ring); outline: none; }
+.etc-perm-resources { margin: 0; padding: 8px; border-radius: 6px; background: var(--bg); font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.etc-card-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.etc-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.35;
+}
+.etc-button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface); }
+.etc-button.is-primary { border-color: var(--accent); background: var(--accent); color: var(--bg); }
+.etc-button.is-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+.etc-button.is-ok { border-color: color-mix(in srgb, var(--green) 45%, var(--border)); background: var(--green-soft); color: var(--green); }
+.etc-button.is-danger { border-color: color-mix(in srgb, var(--red) 40%, var(--border)); color: var(--red); }
+.etc-button.is-danger:hover:not(:disabled) { background: var(--red-soft); }
+.etc-jump {
+  position: absolute;
+  right: 34px;
+  bottom: 150px;
+  z-index: 2;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 11.5px;
+  box-shadow: 0 3px 12px #0000001a;
+}
+.etc-run-details, .etc-timeline { flex: none; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); padding: 7px 10px; font-size: 12px; }
+.etc-run-details > summary, .etc-timeline > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.etc-timeline > summary small { margin-left: auto; font-weight: 400; }
+.etc-run-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 14px; margin: 8px 0 0; }
+.etc-run-grid > div { min-width: 0; }
+.etc-run-grid dt { color: var(--muted); font-size: 10.5px; }
+.etc-run-grid dd { margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.etc-run-grid code { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+.etc-files { margin: 0; padding-left: 16px; }
+.etc-timeline ol { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow: auto; }
+.etc-timeline li { padding: 5px 7px; border-radius: 6px; background: var(--bg); font-size: 11.5px; }
+.etc-event-head { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 10.5px; }
+.etc-event-head b { color: var(--text); font-weight: 600; }
+.etc-event-head time { margin-left: auto; }
+.etc-timeline li p { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.etc-action-error { flex: none; }
+.etc-readonly { flex: none; margin: 0; padding: 8px 10px; border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.etc-composer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--accent);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.etc-composer.is-review { border-top-color: var(--orange); }
+.etc-composer.is-done { border-top-color: var(--green); }
+.etc-composer.is-failed, .etc-composer.is-blocked, .etc-composer.is-cancelled { border-top-color: var(--red); }
+.etc-composer-hint { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.55; }
+.etc-composer textarea, .etc-composer input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.etc-prompt-row { display: flex; align-items: flex-end; gap: 7px; }
+.etc-prompt-row textarea { flex: 1; min-height: 44px; resize: none; }
+.etc-prompt-row input { flex: 1; min-height: 34px; }
+.etc-prompt-row .etc-button { flex: none; }
+.etc-composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.external-task-conversation.is-phone .etc-header { flex-wrap: wrap; padding: 10px 12px; gap: 8px; }
+.external-task-conversation.is-phone .etc-title { order: 3; flex-basis: 100%; }
+.external-task-conversation.is-phone .etc-header-actions { margin-left: auto; }
+.external-task-conversation.is-phone .etc-body { padding: 10px 10px 12px; }
+.external-task-conversation.is-phone .etc-brief { max-height: 28vh; }
+.external-task-conversation.is-phone .etc-transcript { padding: 10px 10px 14px; }
+.external-task-conversation.is-phone .etc-jump { right: 20px; bottom: 190px; }
+.external-task-conversation.is-phone .etc-composer { padding: 9px 10px; }
+
+@media (max-width: 760px) {
+  .external-task-conversation:not(.is-phone) .etc-header { flex-wrap: wrap; padding: 10px 12px; gap: 8px; }
+  .external-task-conversation:not(.is-phone) .etc-title { order: 3; flex-basis: 100%; }
+  .external-task-conversation:not(.is-phone) .etc-body { padding: 10px 10px 12px; }
+}

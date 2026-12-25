@@ -1,13 +1,13 @@
-# Task providers: `@` device/project → task dispatch, and external task board
+# Task providers: `@` device/project → task dispatch, external task board and task sessions
 
 The composer can mention a device or a project and publish the message as a task
 in an external task tracker. It is built into the App and the Host; it is not a
 plugin, because the plugin contribution surface has no composer-level mention
 candidates or send hooks, the native mobile client does not run plugin engines,
 and reviewed plugin HTML is limited to pinned built-ins. For the same reason the
-read-only external task board is built into the App: it needs the existing Host
-task-provider credentials and must work on desktop and phone without an
-installed plugin.
+external task board and the opt-in external task conversation view are built
+into the App: they need the existing Host task-provider credentials and must
+work on desktop and phone without an installed plugin.
 
 ## Shape
 
@@ -18,10 +18,13 @@ installed plugin.
   matches them locally against the typed `@` text, and dispatches one request.
   Nothing in the client knows a tracker's wire format.
 - **Capability gated.** The Host advertises `tasks.providers.v1` in
-  `SERVER_CAPABILITIES` for dispatch and `tasks.providers.tasks.v1` for the
-  read-only board view. The client only renders the mention menu, the dispatch
-  chip, the settings group and the external-task entry when the connected Host
-  has the matching capability.
+  `SERVER_CAPABILITIES` for dispatch, `tasks.providers.tasks.v1` for the
+  read-only board view and `tasks.providers.actions.v1` for task runs and owner
+  actions. The client only renders the mention menu, the dispatch chip, the
+  settings group and the external-task entry when the connected Host has the
+  matching capability. Older Hosts without `tasks.providers.actions.v1` keep the
+  existing board and can still open a task in read-only mode; the task composer
+  and run polling degrade without an error.
 
 ## Files
 
@@ -35,10 +38,16 @@ installed plugin.
 | Natural-language proposals and confirmation panel | `client/src/task-providers.ts`, `client/src/TaskArrangementPanel.tsx` |
 | Provider settings | `client/src/TaskProviderSettings.tsx` |
 | External task board panel | `client/src/TaskBoardPanel.tsx` |
+| Main-list external task group | `client/src/ExternalTasksSection.tsx` |
+| External task conversation view | `client/src/ExternalTaskConversation.tsx` |
+| External task list and session styles | `client/src/external-task.css` |
+| Shared task status/error labels | `client/src/task-board-common.ts` |
 | External task board styles | `client/src/task-board.css` |
 | Entry points | `client/src/WorkspaceFooter.tsx`, `client/src/MobileHome.tsx` |
+| Main-list host wiring | `client/src/App.tsx`, `client/src/HostApp.tsx` |
+| Preference persistence | `client/src/storage.ts`, `client/src/host-registry.ts`, `client/src/PreferencesPanel.tsx` |
 | Dispatch styles | `client/src/task-dispatch.css` |
-| Tests | `tests/task-providers.test.ts` |
+| Tests | `tests/task-providers.test.ts`, `client/e2e/task-conversation.spec.ts`, `client/e2e/task-board.spec.ts` |
 
 ## Routes (owner only)
 
@@ -60,6 +69,16 @@ installed plugin.
   and result, the latest 120 timeline events (with `events_total` /
   `events_truncated`) and, for a `doing` task, the live run tail from the board.
   If the board has no run endpoint the detail still loads without the tail.
+- `GET /api/task-providers/task/run?providerId=&id=` — the normalized worker run:
+  status, session id, mode, timestamps, workdir, changed files, `tail`,
+  `transcript` parts and the pending form/permission card. `providerId` may be
+  omitted to use the first enabled provider. Transcript parts are whitelisted to
+  known fields and capped at 400 parts / 200 KB; inputs and outputs are bounded.
+- `POST /api/task-providers/task/action` — body `{providerId?, id, action}`. The
+  Host validates the action strictly (lengths, enums, update patch whitelist),
+  applies it through the provider adapter and returns the updated normalized
+  task with events. All routes are owner-only; provider tokens never appear in
+  responses or logs.
 
 Provider records live in `<stateDir>/task-providers.json` (mode `0600`, atomic
 replace, guarded by a file mutex). Receipts are capped at 32 entries.
@@ -73,6 +92,57 @@ The list refreshes every 15 seconds while open, and an open `doing` detail
 refreshes its progress every 6 seconds. The panel is available to owners from
 the workspace menu on desktop and from Me → External tasks on phones when the
 Host advertises `tasks.providers.tasks.v1`.
+
+## External task sessions in the main list
+
+The device preference `showExternalTasks` controls an opt-in `外部任务` group in
+the desktop sidebar and the phone Messages inbox. It defaults to off and is
+stored with the other device preferences; turning it off removes the group
+immediately while leaving the task board panel and its mobile entry intact.
+The group is shown only for an owner, while online, when the Host advertises
+`tasks.providers.tasks.v1`, and when the task source answers. It loads at most
+50 tasks from the first enabled provider, sorts them by latest run/update time,
+polls every 15 seconds and pauses while the page or workspace is hidden. Sidebar
+search and unread filters hide the group for that view instead of showing a
+partial or misleading list.
+
+Rows use dedicated external-task classes (status rail and dot, task id,
+“外部任务” badge, device/project and live run line) and never join native
+conversation unread, pin, archive or folder state. Selecting a row opens
+`ExternalTaskConversation` in the main content area on desktop and as a
+full-screen page on phones. Native conversation selection clears the external
+selection; old Hosts without `tasks.providers.actions.v1` open the same view in
+read-only mode without calling the run or action routes.
+
+The conversation view loads task detail and the run transcript together,
+polls every 3 seconds while a task is `doing` and every 15 seconds otherwise
+(pausing when hidden), and aborts stale requests when switching tasks. It maps
+transcript parts to user bubbles, worker text, collapsible reasoning, tool
+cards, step separators, interactive form/permission cards and error blocks;
+when no transcript exists it falls back to the run `tail`. Header facts and
+collapsible run details show session id, mode, workdir, changed files and
+timeline. The composer maps status to owner actions:
+
+| Task status | UI actions | Host action → todolist mapping |
+| --- | --- | --- |
+| `review` | 提交并继续, 验收通过, 打回 (confirmed), 取消任务 (confirmed) | `answer{text}` → `POST /api/tasks/:id/answer`; `transition{done|reopen|cancelled, note?}` → `POST /api/tasks/:id/{done|reopen|cancelled}` |
+| `doing` | 追加指令, 停止并放回, 停止并取消 (confirmed) | session mode: `interact{prompt, payload:{text}}` → `POST /api/tasks/:id/interact`; non-session fallback: `comment` then `stop{release}`; stop → `POST /api/tasks/:id/stop {mode}` |
+| `todo` | 领取任务 (optional Bot), 取消任务 (confirmed) | `claim{bot?}` → `POST /api/tasks/:id/claim`; `transition{cancelled}` |
+| `done` / `failed` / `blocked` / `cancelled` | 重开; failed/blocked also 取消任务 | `transition{reopen|cancelled}` |
+| Form / permission cards | submit answer; allow once / always / reject | `interact{form, payload:{formID, answer}}`; `interact{permission, payload:{requestID, decision}}` → `POST /api/tasks/:id/interact` |
+
+Every action shows a pending/disabled state, keeps input on failure, displays a
+readable error and refreshes both the task detail/run and the main-list group
+after success. Dangerous actions (send back, stop and cancel, cancel task)
+require confirmation. The Host also accepts `comment{text}` and
+`update{patch}` (whitelist: `title`, `body`, `priority`, `due`, `tags`, `bot`,
+`hidden`, `result`; `due` maps to `due_at` and `bot` to `bot` in todolist's PATCH
+body), `transition` actions `review|done|reopen|failed|blocked|cancelled|release`,
+`interact{interrupt}` and `stop{release|cancel}` for API/CLI clients. Provider
+failures map to `task_provider_unauthorized`, `task_provider_not_found`,
+`task_provider_disabled`, `task_provider_rejected`, `task_provider_timeout`,
+`task_provider_unreachable` or `task_provider_response_invalid`; malformed
+query/body input is rejected as `invalid_query`.
 
 ## `@` behaviour
 
@@ -118,3 +188,9 @@ recipient/mention meaning.
 - Device and project names, hostnames and notes stay in the Host state
   directory. They are runtime data, never committed, and must not appear in
   screenshots, release notes or repository files.
+- External task sessions do not write into native conversations and are not a
+  bidirectional bridge to a native Bot session; attachments upload is deferred.
+- The main-list group intentionally hides during sidebar search and unread
+  filters rather than participating in native conversation filtering.
+- Transcript rendering is bounded to the normalized 400 parts / 200 KB; older
+  provider output may be trimmed by the tracker or the Host.

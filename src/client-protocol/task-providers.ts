@@ -5,6 +5,10 @@ import { z } from "zod";
 export const TASK_PROVIDERS_CAPABILITY = "tasks.providers.v1";
 /** The Host also serves board task lists and progress details. */
 export const TASK_PROVIDERS_TASKS_CAPABILITY = "tasks.providers.tasks.v1";
+/** The Host proxies task runs and owner task actions to the tracker. */
+export const TASK_PROVIDERS_ACTIONS_CAPABILITY = "tasks.providers.actions.v1";
+export const taskTranscriptMaxParts = 400;
+export const taskTranscriptMaxBytes = 200 * 1024;
 
 /** Local copy of `idSchema`: importing it from ./index.js would close a cycle,
  * because the server capability list names this module's capability. */
@@ -127,6 +131,11 @@ export const taskProviderRunSchema = z.object({
   status: z.string().max(32).default(""),
   bot: z.string().max(120).default(""),
   startedAt: z.string().max(64).default(""),
+  finishedAt: z.string().max(64).default(""),
+  sessionId: z.string().max(128).default(""),
+  mode: z.string().max(32).default(""),
+  workdir: z.string().max(1024).default(""),
+  changedFiles: z.array(z.string().max(300)).max(50).default([]),
   lastLine: z.string().max(600).default(""),
   elapsedSeconds: z.number().int().nonnegative().nullable().default(null),
   idleSeconds: z.number().int().nonnegative().nullable().default(null),
@@ -135,9 +144,79 @@ export const taskProviderRunSchema = z.object({
 });
 export type TaskProviderRun = z.infer<typeof taskProviderRunSchema>;
 
+export const taskProviderQuestionOptionSchema = z.object({
+  label: z.string().max(300),
+  value: z.string().max(300),
+  description: z.string().max(500).optional(),
+});
+export type TaskProviderQuestionOption = z.infer<typeof taskProviderQuestionOptionSchema>;
+
+export const taskProviderQuestionFieldSchema = z.object({
+  key: z.string().max(120),
+  title: z.string().max(300).optional(),
+  description: z.string().max(1000).optional(),
+  type: z.string().max(40).optional(),
+  options: z.array(taskProviderQuestionOptionSchema).max(24).optional(),
+  custom: z.boolean().optional(),
+});
+export type TaskProviderQuestionField = z.infer<typeof taskProviderQuestionFieldSchema>;
+
+export const taskProviderFormAnswerSchema = z.record(
+  z.string().max(120),
+  z.union([z.string().max(4000), z.array(z.string().max(4000)).max(24)]),
+);
+export type TaskProviderFormAnswer = z.infer<typeof taskProviderFormAnswerSchema>;
+
+/** A normalized transcript part from the tracker's worker session. Only these
+ * known fields are forwarded to clients; unknown provider fields are dropped. */
+export const taskProviderTranscriptPartSchema = z.object({
+  t: z.enum(["user", "text", "reason", "tool", "step", "question", "permission", "error"]),
+  text: z.string().max(20_000).optional(),
+  done: z.boolean().optional(),
+  id: z.string().max(120).optional(),
+  name: z.string().max(80).optional(),
+  status: z.string().max(24).optional(),
+  input: z.record(z.string(), z.unknown()).optional(),
+  inputText: z.string().max(4000).optional(),
+  output: z.string().max(4000).optional(),
+  error: z.string().max(2000).optional(),
+  n: z.number().int().nonnegative().optional(),
+  title: z.string().max(300).optional(),
+  fields: z.array(taskProviderQuestionFieldSchema).max(12).optional(),
+  state: z.string().max(16).optional(),
+  answer: taskProviderFormAnswerSchema.optional(),
+  decision: z.string().max(16).optional(),
+  action: z.string().max(120).optional(),
+  resources: z.array(z.string().max(300)).max(12).optional(),
+  message: z.string().max(2000).optional(),
+});
+export type TaskProviderTranscriptPart = z.infer<typeof taskProviderTranscriptPartSchema>;
+
+export const taskProviderPendingFormSchema = z.object({
+  kind: z.literal("form"),
+  id: z.string().max(120),
+  title: z.string().max(300),
+  fields: z.array(taskProviderQuestionFieldSchema).max(12),
+});
+export const taskProviderPendingPermissionSchema = z.object({
+  kind: z.literal("permission"),
+  id: z.string().max(120),
+  action: z.string().max(120),
+  resources: z.array(z.string().max(300)).max(12),
+  message: z.string().max(500),
+});
+export const taskProviderPendingSchema = z.discriminatedUnion("kind", [
+  taskProviderPendingFormSchema,
+  taskProviderPendingPermissionSchema,
+]);
+export type TaskProviderPending = z.infer<typeof taskProviderPendingSchema>;
+
 export const taskProviderRunDetailSchema = taskProviderRunSchema.extend({
   alive: z.boolean().default(false),
+  waitingInput: z.boolean().default(false),
   tail: z.string().max(12_000).default(""),
+  transcript: z.array(taskProviderTranscriptPartSchema).max(taskTranscriptMaxParts).default([]),
+  pending: taskProviderPendingSchema.nullable().default(null),
 });
 export type TaskProviderRunDetail = z.infer<typeof taskProviderRunDetailSchema>;
 
@@ -222,3 +301,81 @@ export const taskProviderTaskQuerySchema = z.object({
   id: z.string().trim().min(1).max(64),
 }).strict();
 export type TaskProviderTaskQuery = z.infer<typeof taskProviderTaskQuerySchema>;
+
+/** The run route may omit `providerId`; the Host then uses its first enabled provider. */
+export const taskProviderTaskRunQuerySchema = z.object({
+  providerId: z.string().regex(TASK_PROVIDER_ID).optional(),
+  id: z.string().trim().min(1).max(64),
+}).strict();
+export type TaskProviderTaskRunQuery = z.infer<typeof taskProviderTaskRunQuerySchema>;
+
+const taskActionTextSchema = z.string().trim().min(1).max(taskBodyMaxLength);
+const taskActionNoteSchema = z.string().trim().max(4000).optional();
+
+export const taskProviderTaskPatchSchema = z.object({
+  title: z.string().trim().min(1).max(taskTitleMaxLength).optional(),
+  body: z.string().max(taskBodyMaxLength).optional(),
+  priority: taskPrioritySchema.optional(),
+  due: z.string().trim().max(40).optional(),
+  tags: z.array(z.string().trim().min(1).max(120)).max(32).optional(),
+  bot: z.string().trim().max(64).optional(),
+  hidden: z.boolean().optional(),
+  result: z.string().max(20_000).optional(),
+}).strict().refine(patch => Object.keys(patch).length > 0, { message: "patch must not be empty" });
+export type TaskProviderTaskPatch = z.infer<typeof taskProviderTaskPatchSchema>;
+
+export const taskProviderInteractActionSchema = z.discriminatedUnion("kind", [
+  z.object({
+    type: z.literal("interact"),
+    kind: z.literal("form"),
+    payload: z.object({ formID: z.string().trim().min(1).max(120), answer: taskProviderFormAnswerSchema }).strict(),
+  }).strict(),
+  z.object({
+    type: z.literal("interact"),
+    kind: z.literal("permission"),
+    payload: z.object({ requestID: z.string().trim().min(1).max(120), decision: z.enum(["once", "always", "reject"]) }).strict(),
+  }).strict(),
+  z.object({
+    type: z.literal("interact"),
+    kind: z.literal("prompt"),
+    payload: z.object({ text: taskActionTextSchema }).strict(),
+  }).strict(),
+  z.object({
+    type: z.literal("interact"),
+    kind: z.literal("interrupt"),
+    payload: z.object({ mode: z.enum(["release", "cancel"]) }).strict(),
+  }).strict(),
+]);
+export type TaskProviderInteractAction = z.infer<typeof taskProviderInteractActionSchema>;
+
+/** Owner task actions accepted by the Host and mapped by each provider adapter. */
+export const taskProviderActionSchema = z.union([
+  z.object({ type: z.literal("answer"), text: taskActionTextSchema }).strict(),
+  z.object({ type: z.literal("comment"), text: taskActionTextSchema }).strict(),
+  z.object({
+    type: z.literal("transition"),
+    action: z.enum(["review", "done", "reopen", "failed", "blocked", "cancelled", "release"]),
+    note: taskActionNoteSchema,
+  }).strict(),
+  taskProviderInteractActionSchema,
+  z.object({ type: z.literal("stop"), mode: z.enum(["release", "cancel"]) }).strict(),
+  z.object({ type: z.literal("claim"), bot: z.string().trim().min(1).max(120).optional() }).strict(),
+  z.object({ type: z.literal("update"), patch: taskProviderTaskPatchSchema }).strict(),
+]);
+export type TaskProviderAction = z.infer<typeof taskProviderActionSchema>;
+
+export const taskProviderActionRequestSchema = z.object({
+  providerId: z.string().regex(TASK_PROVIDER_ID).optional(),
+  id: z.string().trim().min(1).max(64),
+  action: taskProviderActionSchema,
+}).strict();
+export type TaskProviderActionRequest = z.infer<typeof taskProviderActionRequestSchema>;
+
+export const taskProviderTaskRunResponseSchema = z.object({
+  providerId: z.string(),
+  providerName: z.string(),
+  taskId: z.string().min(1).max(64),
+  run: taskProviderRunDetailSchema.nullable(),
+  fetchedAt: z.number(),
+});
+export type TaskProviderTaskRunResponse = z.infer<typeof taskProviderTaskRunResponseSchema>;

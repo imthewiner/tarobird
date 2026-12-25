@@ -42,7 +42,7 @@ import { customAgentDeleteInputSchema, customAgentProbeInputSchema, customAgentS
 import { engineSettingsUpdateSchema } from "../client-protocol/engine-settings.js";
 import { HubWidgetSettings } from "./widget-settings.js";
 import { HubTaskProviders } from "./task-providers.js";
-import { taskDispatchInputSchema, taskProviderSettingsUpdateSchema, type TaskProviderTasksQuery } from "../client-protocol/task-providers.js";
+import { taskDispatchInputSchema, taskProviderActionRequestSchema, taskProviderSettingsUpdateSchema, taskProviderTaskRunQuerySchema, type TaskProviderTasksQuery } from "../client-protocol/task-providers.js";
 import { automaticBackupSummary, readBackupSettings, updateBackupSettings } from "./backup-settings.js";
 import { backupSettingsUpdateSchema } from "../client-protocol/backup-settings.js";
 import { HubSideSessions } from "./side-sessions.js";
@@ -2973,6 +2973,28 @@ export class HubServer {
           providerId: url.searchParams.get("providerId") ?? "",
           id: url.searchParams.get("id") ?? "",
         }));
+        return;
+      }
+      if (route === "/api/task-providers/task/run") {
+        if (req.method !== "GET") throw new HubError("method_not_allowed", 405);
+        await requireOwner();
+        const allowed = new Set(["providerId", "id"]);
+        if ([...url.searchParams.keys()].some(key => !allowed.has(key))) throw new HubError("invalid_query", 400);
+        const providerId = url.searchParams.get("providerId") ?? undefined;
+        const query = taskProviderTaskRunQuerySchema.safeParse({
+          ...(providerId ? { providerId } : {}),
+          id: url.searchParams.get("id") ?? "",
+        });
+        if (!query.success) throw new HubError("invalid_query", 400);
+        await reply(200, await this.taskProviders.taskRun(query.data));
+        return;
+      }
+      if (route === "/api/task-providers/task/action") {
+        if (req.method !== "POST") throw new HubError("method_not_allowed", 405);
+        await requireOwner();
+        const request = taskProviderActionRequestSchema.safeParse(await this.jsonBody(req, 128 * 1024));
+        if (!request.success) throw new HubError("invalid_query", 400);
+        await reply(200, await this.taskProviders.taskAction(request.data));
         return;
       }
       if (route === "/api/task-providers/settings") {
