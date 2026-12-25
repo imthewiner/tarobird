@@ -3,9 +3,15 @@ import { open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import {
-  TASK_PROVIDER_MAX, taskDispatchInputSchema, taskProviderSettingsUpdateSchema,
+  TASK_PROVIDER_MAX, taskDispatchInputSchema, taskProviderEventSchema, taskProviderRunDetailSchema,
+  taskProviderSettingsUpdateSchema, taskProviderTaskDetailResponseSchema, taskProviderTaskDetailSchema,
+  taskProviderTaskQuerySchema, taskProviderTaskSchema, taskProviderTaskStatsSchema, taskProviderTasksQuerySchema,
+  taskProviderTasksSchema,
   type TaskDispatchInput, type TaskDispatchResult, type TaskProviderCatalog, type TaskProviderConfig,
-  type TaskProviderSettingsUpdate, type TaskProviderSummary, type TaskTarget,
+  type TaskProviderEvent, type TaskProviderRun, type TaskProviderRunDetail, type TaskProviderSettingsUpdate,
+  type TaskProviderSummary, type TaskProviderTask, type TaskProviderTaskDetail, type TaskProviderTaskDetailResponse,
+  type TaskProviderTaskQuery, type TaskProviderTaskStats, type TaskProviderTasks, type TaskProviderTasksQuery,
+  type TaskPriority, type TaskTarget,
 } from "../client-protocol/task-providers.js";
 import { withFileMutex } from "../state/file-mutex.js";
 import { HubError } from "./store.js";
@@ -13,6 +19,10 @@ import { HubError } from "./store.js";
 const FILE_NAME = "task-providers.json";
 const TARGET_CACHE_MS = 30_000;
 const FETCH_TIMEOUT_MS = 8_000;
+const TASKS_TIMEOUT_MS = 12_000;
+const TASK_EVENT_LIMIT = 120;
+const TASK_LIST_LIMIT = 200;
+const TASK_LIST_MAX = 500;
 const RECEIPTS_KEPT = 32;
 
 const storedSchema = z.object({
@@ -30,6 +40,96 @@ const empty = (): Stored => ({ format: 1, providers: [], receipts: [] });
 
 const str = (value: unknown, max: number) => typeof value === "string" ? value.slice(0, max) : "";
 const list = (value: unknown) => Array.isArray(value) ? value : [];
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const numberOf = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) ? value : undefined;
+const countOf = (value: unknown): number => Math.max(0, Math.round(numberOf(value) ?? 0));
+const secondsOf = (value: unknown): number | null => { const n = numberOf(value); return n === undefined ? null : Math.max(0, Math.round(n)); };
+
+function priorityOf(value: unknown, fallback: TaskPriority): TaskPriority {
+  if (typeof value === "string") {
+    const text = value.trim().toUpperCase();
+    if (/^P[0-3]$/.test(text)) return text as TaskPriority;
+    if (/^[0-3]$/.test(text)) return `P${text}` as TaskPriority;
+  }
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 3) return `P${value}` as TaskPriority;
+  return fallback;
+}
+
+function normalizeRun(meta: unknown): TaskProviderRun | null {
+  if (!isRecord(meta)) return null;
+  return {
+    status: str(meta.status, 32),
+    bot: str(meta.bot, 120),
+    startedAt: str(meta.started_at ?? meta.startedAt, 64),
+    lastLine: str(meta.last_line ?? meta.lastLine, 600),
+    elapsedSeconds: secondsOf(meta.elapsed_seconds ?? meta.elapsedSeconds),
+    idleSeconds: secondsOf(meta.idle_seconds ?? meta.idleSeconds),
+    changedCount: countOf(meta.changed_count ?? meta.changedCount),
+    source: str(meta.source, 32),
+  };
+}
+
+function normalizeRunDetail(payload: unknown): TaskProviderRunDetail | null {
+  if (!isRecord(payload) || !isRecord(payload.run)) return null;
+  const run = payload.run;
+  const base = normalizeRun({ ...run, idle_seconds: payload.idle_seconds ?? run.idle_seconds, source: payload.source ?? run.source });
+  if (!base) return null;
+  return taskProviderRunDetailSchema.parse({ ...base, alive: payload.alive === true, tail: str(payload.tail, 12_000) });
+}
+
+function normalizeTask(row: unknown, runs: Record<string, unknown>, fallbackPriority: TaskPriority): TaskProviderTask | null {
+  if (!isRecord(row)) return null;
+  const id = str(row.id, 64);
+  if (!id) return null;
+  return {
+    id,
+    title: str(row.title, 300),
+    status: str(row.status, 32) || "todo",
+    priority: priorityOf(row.priorityLabel ?? row.priority, fallbackPriority),
+    device: str(row.device ?? row.device_slug, 120),
+    project: str(row.project ?? row.project_slug, 120),
+    runDevice: str(row.run_device, 120),
+    bot: str(row.bot ?? row.bot_name, 120),
+    owner: str(row.owner, 120),
+    finishedBy: str(row.finished_by, 120),
+    hidden: row.hidden === true || row.hidden === 1,
+    attempts: countOf(row.attempts),
+    dueAt: str(row.due_at, 64),
+    createdAt: str(row.created_at, 64),
+    updatedAt: str(row.updated_at, 64),
+    claimedAt: str(row.claimed_at, 64),
+    tags: list(row.tags).map(value => str(value, 120).trim()).filter(Boolean).slice(0, 64),
+    run: normalizeRun(runs[id]),
+  };
+}
+
+function normalizeStats(raw: unknown, tasks: readonly TaskProviderTask[]): TaskProviderTaskStats {
+  const source = isRecord(raw) ? raw : {};
+  const byStatusSource = isRecord(source.by_status) ? source.by_status : isRecord(source.byStatus) ? source.byStatus : {};
+  const byStatus: Record<string, number> = {};
+  for (const [key, value] of Object.entries(byStatusSource)) {
+    if (key) byStatus[key.slice(0, 32)] = countOf(value);
+  }
+  return taskProviderTaskStatsSchema.parse({
+    total: numberOf(source.total) === undefined ? tasks.length : countOf(source.total),
+    byStatus,
+    hidden: countOf(source.hidden),
+    overdue: countOf(source.overdue),
+    bots: countOf(source.bots),
+  });
+}
+
+function normalizeEvent(row: unknown): TaskProviderEvent | null {
+  if (!isRecord(row)) return null;
+  const action = str(row.action, 64);
+  if (!action) return null;
+  return taskProviderEventSchema.parse({
+    actor: str(row.actor, 120),
+    action,
+    detail: str(row.detail, 4000),
+    at: str(row.at, 64),
+  });
+}
 
 /** Alias cells come from trackers that store them as one CSV string (`todo` does)
  * or as a real array. Accept both, so a device's spoken names stay searchable. */
@@ -43,6 +143,8 @@ const isLocalRow = (row: Record<string, unknown>) => row.local === 1 || row.loca
 interface TaskProviderAdapter {
   listTargets(provider: StoredProvider, signal: AbortSignal): Promise<{ devices: TaskTarget[]; projects: TaskTarget[] }>;
   createTask(provider: StoredProvider, input: TaskDispatchInput, signal: AbortSignal): Promise<{ taskId: string; url: string | null }>;
+  listTasks(provider: StoredProvider, query: TaskProviderTasksQuery, signal: AbortSignal): Promise<{ tasks: TaskProviderTask[]; stats: TaskProviderTaskStats }>;
+  getTask(provider: StoredProvider, id: string, signal: AbortSignal): Promise<{ task: TaskProviderTaskDetail; events: TaskProviderEvent[] }>;
 }
 
 function endpoint(provider: StoredProvider, route: string): string {
@@ -116,6 +218,48 @@ const todolist: TaskProviderAdapter = {
     const taskId = str(row.id, 64);
     if (!taskId) throw new HubError("task_dispatch_failed", 502);
     return { taskId, url: str(row.url, 512) || null };
+  },
+  async listTasks(provider, query, signal) {
+    const params = new URLSearchParams();
+    params.set("limit", String(Math.max(1, Math.min(query.limit ?? TASK_LIST_LIMIT, TASK_LIST_MAX))));
+    if (query.status) params.set("status", query.status);
+    if (query.q) params.set("q", query.q);
+    if (query.device) params.set("device", query.device);
+    if (query.project) params.set("project", query.project);
+    const payload = await call(provider, `/api/tasks?${params.toString()}`, { method: "GET", signal });
+    const root = isRecord(payload) ? payload : {};
+    const runs = isRecord(root.runs) ? root.runs : {};
+    const tasks = list(root.tasks)
+      .map(entry => normalizeTask(entry, runs, provider.defaultPriority))
+      .filter((task): task is TaskProviderTask => !!task)
+      .map(task => taskProviderTaskSchema.parse(task));
+    return { tasks, stats: normalizeStats(root.stats, tasks) };
+  },
+  async getTask(provider, id, signal) {
+    const raw = await call(provider, `/api/tasks/${encodeURIComponent(id)}?events_limit=${TASK_EVENT_LIMIT}`, { method: "GET", signal });
+    if (!isRecord(raw)) throw new HubError("task_provider_response_invalid", 502);
+    const base = normalizeTask(raw, {}, provider.defaultPriority);
+    if (!base) throw new HubError("task_provider_response_invalid", 502);
+    const events = list(raw.events)
+      .map(entry => normalizeEvent(entry))
+      .filter((event): event is TaskProviderEvent => !!event);
+    let run: TaskProviderRunDetail | null = null;
+    if (base.status === "doing") {
+      try {
+        run = normalizeRunDetail(await call(provider, `/api/tasks/${encodeURIComponent(id)}/run`, { method: "GET", signal }));
+      } catch {
+        // The board may not expose the run tail yet; the timeline still loads.
+      }
+    }
+    const task = taskProviderTaskDetailSchema.parse({
+      ...base,
+      body: str(raw.body, 20_000),
+      result: str(raw.result, 20_000),
+      eventsTotal: numberOf(raw.events_total) === undefined ? events.length : countOf(raw.events_total),
+      eventsTruncated: raw.events_truncated === true,
+      run,
+    });
+    return { task, events };
   },
 };
 
@@ -245,6 +389,36 @@ export class HubTaskProviders {
       await this.write({ ...current, receipts: [...current.receipts, { requestId: input.requestId, digest, result }].slice(-RECEIPTS_KEPT) });
     }, { waitTimeoutMs: 10_000 });
     return result;
+  }
+
+  /** Read tasks for one enabled provider (the first enabled one by default). */
+  async tasks(rawQuery: TaskProviderTasksQuery = {}): Promise<TaskProviderTasks> {
+    const query = taskProviderTasksQuerySchema.parse(rawQuery);
+    const stored = await this.read();
+    const provider = query.providerId
+      ? stored.providers.find(candidate => candidate.id === query.providerId)
+      : stored.providers.find(candidate => candidate.enabled);
+    if (!provider) throw new HubError("task_provider_not_found", 404);
+    if (!provider.enabled) throw new HubError("task_provider_disabled", 409);
+    const result = await adapters[provider.kind].listTasks(provider, query, AbortSignal.timeout(TASKS_TIMEOUT_MS));
+    return taskProviderTasksSchema.parse({
+      providerId: provider.id, providerName: provider.name,
+      tasks: result.tasks, stats: result.stats, fetchedAt: Date.now(),
+    });
+  }
+
+  /** Read one task's body, result, recent timeline and live run tail. */
+  async taskDetail(raw: TaskProviderTaskQuery): Promise<TaskProviderTaskDetailResponse> {
+    const query = taskProviderTaskQuerySchema.parse(raw);
+    const stored = await this.read();
+    const provider = stored.providers.find(candidate => candidate.id === query.providerId);
+    if (!provider) throw new HubError("task_provider_not_found", 404);
+    if (!provider.enabled) throw new HubError("task_provider_disabled", 409);
+    const result = await adapters[provider.kind].getTask(provider, query.id, AbortSignal.timeout(TASKS_TIMEOUT_MS));
+    return taskProviderTaskDetailResponseSchema.parse({
+      providerId: provider.id, providerName: provider.name,
+      task: result.task, events: result.events, fetchedAt: Date.now(),
+    });
   }
 }
 

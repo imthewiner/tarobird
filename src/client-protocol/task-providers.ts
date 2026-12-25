@@ -3,6 +3,8 @@ import { z } from "zod";
 /** Host-side task source: an external task board the composer can post to.
  * The protocol stays generic on purpose — shared code names no product. */
 export const TASK_PROVIDERS_CAPABILITY = "tasks.providers.v1";
+/** The Host also serves board task lists and progress details. */
+export const TASK_PROVIDERS_TASKS_CAPABILITY = "tasks.providers.tasks.v1";
 
 /** Local copy of `idSchema`: importing it from ./index.js would close a cycle,
  * because the server capability list names this module's capability. */
@@ -115,3 +117,108 @@ export const taskDispatchResultSchema = z.object({
   duplicate: z.boolean().default(false),
 });
 export type TaskDispatchResult = z.infer<typeof taskDispatchResultSchema>;
+
+/** Read-only board view: the Host normalizes each tracker's task shape so
+ * the App renders the same list for any provider kind. */
+export const taskProviderTaskStatusSchema = z.string().trim().min(1).max(32);
+export type TaskProviderTaskStatus = z.infer<typeof taskProviderTaskStatusSchema>;
+
+export const taskProviderRunSchema = z.object({
+  status: z.string().max(32).default(""),
+  bot: z.string().max(120).default(""),
+  startedAt: z.string().max(64).default(""),
+  lastLine: z.string().max(600).default(""),
+  elapsedSeconds: z.number().int().nonnegative().nullable().default(null),
+  idleSeconds: z.number().int().nonnegative().nullable().default(null),
+  changedCount: z.number().int().nonnegative().default(0),
+  source: z.string().max(32).default(""),
+});
+export type TaskProviderRun = z.infer<typeof taskProviderRunSchema>;
+
+export const taskProviderRunDetailSchema = taskProviderRunSchema.extend({
+  alive: z.boolean().default(false),
+  tail: z.string().max(12_000).default(""),
+});
+export type TaskProviderRunDetail = z.infer<typeof taskProviderRunDetailSchema>;
+
+export const taskProviderTaskSchema = z.object({
+  id: z.string().min(1).max(64),
+  title: z.string().max(300),
+  status: taskProviderTaskStatusSchema,
+  priority: taskPrioritySchema,
+  device: z.string().max(120),
+  project: z.string().max(120),
+  runDevice: z.string().max(120),
+  bot: z.string().max(120),
+  owner: z.string().max(120),
+  finishedBy: z.string().max(120),
+  hidden: z.boolean(),
+  attempts: z.number().int().nonnegative(),
+  dueAt: z.string().max(64),
+  createdAt: z.string().max(64),
+  updatedAt: z.string().max(64),
+  claimedAt: z.string().max(64),
+  tags: z.array(z.string().max(120)).max(64),
+  run: taskProviderRunSchema.nullable(),
+});
+export type TaskProviderTask = z.infer<typeof taskProviderTaskSchema>;
+
+export const taskProviderTaskDetailSchema = taskProviderTaskSchema.extend({
+  body: z.string().max(taskBodyMaxLength),
+  result: z.string().max(20_000),
+  eventsTotal: z.number().int().nonnegative(),
+  eventsTruncated: z.boolean(),
+  run: taskProviderRunDetailSchema.nullable(),
+});
+export type TaskProviderTaskDetail = z.infer<typeof taskProviderTaskDetailSchema>;
+
+export const taskProviderTaskStatsSchema = z.object({
+  total: z.number().int().nonnegative().default(0),
+  byStatus: z.record(z.string(), z.number().int().nonnegative()).default({}),
+  hidden: z.number().int().nonnegative().default(0),
+  overdue: z.number().int().nonnegative().default(0),
+  bots: z.number().int().nonnegative().default(0),
+});
+export type TaskProviderTaskStats = z.infer<typeof taskProviderTaskStatsSchema>;
+
+export const taskProviderEventSchema = z.object({
+  actor: z.string().max(120),
+  action: z.string().max(64),
+  detail: z.string().max(4000),
+  at: z.string().max(64),
+});
+export type TaskProviderEvent = z.infer<typeof taskProviderEventSchema>;
+
+export const taskProviderTasksSchema = z.object({
+  providerId: z.string(),
+  providerName: z.string(),
+  tasks: z.array(taskProviderTaskSchema),
+  stats: taskProviderTaskStatsSchema,
+  fetchedAt: z.number(),
+});
+export type TaskProviderTasks = z.infer<typeof taskProviderTasksSchema>;
+
+export const taskProviderTaskDetailResponseSchema = z.object({
+  providerId: z.string(),
+  providerName: z.string(),
+  task: taskProviderTaskDetailSchema,
+  events: z.array(taskProviderEventSchema),
+  fetchedAt: z.number(),
+});
+export type TaskProviderTaskDetailResponse = z.infer<typeof taskProviderTaskDetailResponseSchema>;
+
+export const taskProviderTasksQuerySchema = z.object({
+  providerId: z.string().regex(TASK_PROVIDER_ID).optional(),
+  status: z.enum(["all", "todo", "doing", "review", "done", "failed", "blocked", "cancelled"]).optional(),
+  q: z.string().trim().max(200).optional(),
+  device: z.string().trim().max(120).optional(),
+  project: z.string().trim().max(120).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+}).strict();
+export type TaskProviderTasksQuery = z.infer<typeof taskProviderTasksQuerySchema>;
+
+export const taskProviderTaskQuerySchema = z.object({
+  providerId: z.string().regex(TASK_PROVIDER_ID),
+  id: z.string().trim().min(1).max(64),
+}).strict();
+export type TaskProviderTaskQuery = z.infer<typeof taskProviderTaskQuerySchema>;

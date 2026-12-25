@@ -1,10 +1,13 @@
-# Task providers: `@` device/project → task dispatch
+# Task providers: `@` device/project → task dispatch, and external task board
 
 The composer can mention a device or a project and publish the message as a task
 in an external task tracker. It is built into the App and the Host; it is not a
 plugin, because the plugin contribution surface has no composer-level mention
 candidates or send hooks, the native mobile client does not run plugin engines,
-and reviewed plugin HTML is limited to pinned built-ins.
+and reviewed plugin HTML is limited to pinned built-ins. For the same reason the
+read-only external task board is built into the App: it needs the existing Host
+task-provider credentials and must work on desktop and phone without an
+installed plugin.
 
 ## Shape
 
@@ -15,8 +18,10 @@ and reviewed plugin HTML is limited to pinned built-ins.
   matches them locally against the typed `@` text, and dispatches one request.
   Nothing in the client knows a tracker's wire format.
 - **Capability gated.** The Host advertises `tasks.providers.v1` in
-  `SERVER_CAPABILITIES`. The client only renders the mention menu, the dispatch
-  chip and the settings group when the connected Host has it.
+  `SERVER_CAPABILITIES` for dispatch and `tasks.providers.tasks.v1` for the
+  read-only board view. The client only renders the mention menu, the dispatch
+  chip, the settings group and the external-task entry when the connected Host
+  has the matching capability.
 
 ## Files
 
@@ -25,11 +30,14 @@ and reviewed plugin HTML is limited to pinned built-ins.
 | Wire schemas | `src/client-protocol/task-providers.ts` |
 | Host service | `src/hub/task-providers.ts` |
 | Host routes | `src/hub/server.ts` |
-| Client catalog, matching, dispatch | `client/src/task-providers.ts` |
+| Client catalog, matching, dispatch, task reads | `client/src/task-providers.ts` |
 | Composer menu, chip, send interception | `client/src/App.tsx` |
 | Natural-language proposals and confirmation panel | `client/src/task-providers.ts`, `client/src/TaskArrangementPanel.tsx` |
-| Settings group | `client/src/TaskProviderSettings.tsx` |
-| Styles | `client/src/task-dispatch.css` |
+| Provider settings | `client/src/TaskProviderSettings.tsx` |
+| External task board panel | `client/src/TaskBoardPanel.tsx` |
+| External task board styles | `client/src/task-board.css` |
+| Entry points | `client/src/WorkspaceFooter.tsx`, `client/src/MobileHome.tsx` |
+| Dispatch styles | `client/src/task-dispatch.css` |
 | Tests | `tests/task-providers.test.ts` |
 
 ## Routes (owner only)
@@ -44,9 +52,27 @@ and reviewed plugin HTML is limited to pinned built-ins.
   `requestId`; the Host keeps a receipt for it, so a retry after a dropped
   response returns the first task instead of creating a duplicate, and the same
   id with different content is rejected.
+- `GET /api/task-providers/tasks?providerId=&status=&q=&device=&project=&limit=`
+  — normalized task list plus board statistics and live run summaries. The Host
+  defaults to the first enabled provider when `providerId` is omitted. Raw task
+  bodies and run logs stay out of the list; `limit` is capped at 500.
+- `GET /api/task-providers/task?providerId=&id=` — one task with its full body
+  and result, the latest 120 timeline events (with `events_total` /
+  `events_truncated`) and, for a `doing` task, the live run tail from the board.
+  If the board has no run endpoint the detail still loads without the tail.
 
 Provider records live in `<stateDir>/task-providers.json` (mode `0600`, atomic
 replace, guarded by a file mutex). Receipts are capped at 32 entries.
+
+The external task board reads only; publishing continues to use `@` or `/task`
+in a direct chat. Tasks are rendered as status-railed cards with priority,
+device/project metadata, tags and an inline progress line, and the detail view
+shows the run tail, facts and recent timeline. This deliberately differs from
+native conversation rows so external work cannot be mistaken for local chats.
+The list refreshes every 15 seconds while open, and an open `doing` detail
+refreshes its progress every 6 seconds. The panel is available to owners from
+the workspace menu on desktop and from Me → External tasks on phones when the
+Host advertises `tasks.providers.tasks.v1`.
 
 ## `@` behaviour
 

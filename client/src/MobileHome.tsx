@@ -32,7 +32,7 @@ import {
   type RefObject,
   useId,
 } from 'react';
-import { CalendarClock, Archive as ArchiveIcon, ArrowLeft, ChevronDown, Cpu, Globe, LayoutGrid, Settings, Bell, ShieldCheck, Wifi, WifiOff, RefreshCw, MonitorCog, Puzzle } from 'lucide-react';
+import { CalendarClock, Archive as ArchiveIcon, ArrowLeft, ChevronDown, Cpu, Globe, LayoutGrid, ListTodo, Settings, Bell, ShieldCheck, Wifi, WifiOff, RefreshCw, MonitorCog, Puzzle } from 'lucide-react';
 import type { Conversation } from '../../src/client-protocol/index.js';
 import { Avatar, AvatarProvider, ConversationAvatar } from './Avatar.js';
 import { BotReferences, ReferencePreview } from './BotReferences.js';
@@ -63,7 +63,7 @@ type BotScope = { hostId: string; botId: string };
 export type MobileInboxState = { query: string; filter: MobileFilter; botScope?: BotScope; botQuery?: string; overview?: boolean };
 export type MobileScrollPositions = Record<MobileTab | 'overview', number>;
 export type MobileCreateKind = 'bot' | 'group' | 'direct' | 'schedule';
-export type MobileOpenTarget = 'settings' | 'connection' | 'screen' | 'devices' | 'notifications' | 'files' | 'capabilities' | 'operations' | 'resources' | 'schedules' | 'hosts' | 'archives' | 'plugins';
+export type MobileOpenTarget = 'settings' | 'connection' | 'screen' | 'devices' | 'notifications' | 'files' | 'tasks' | 'capabilities' | 'operations' | 'resources' | 'schedules' | 'hosts' | 'archives' | 'plugins';
 type Locale = ReturnType<typeof useLocale>;
 
 export type MobileHomeProps = {
@@ -94,6 +94,7 @@ export type MobileHomeProps = {
   selectHost: (hostId: string) => void;
   open: (kind: MobileOpenTarget) => void;
   openPluginContribution?: (pluginId: string, contributionId: string, kind: "workbench-item" | "side-panel", title: string) => void;
+  taskBoardAvailable?: boolean;
   searchHistory: (query: string, hostId?: string) => void;
   inbox?: MobileInboxState;
   updateInbox?: (value: MobileInboxState) => void;
@@ -835,7 +836,7 @@ const EMPTY_MOBILE_PLUGIN_STORE: PluginStoreState = { allowThirdParty: false, de
 const noopMobilePluginSubscribe = () => () => {};
 const emptyMobilePluginSnapshot = () => EMPTY_MOBILE_PLUGIN_STORE;
 
-function MePane({ hosts, activeHost, selectHost, open, openPluginContribution, locale }: PaneProps) {
+function MePane({ hosts, activeHost, selectHost, open, openPluginContribution, taskBoardAvailable, locale }: PaneProps) {
   const resourcesAvailable = useAnyHostResourcesAvailable(hosts);
   const userId = activeHost?.connection.state.user?.id;
   const pluginScope = activeHost
@@ -925,6 +926,7 @@ function MePane({ hosts, activeHost, selectHost, open, openPluginContribution, l
         </h2>
         <ul className="mh-group">
           <Cell icon={<FolderIcon />} label={t('文件中心')} disabled={!activeHost} onClick={() => open('files')} />
+          {taskBoardAvailable && <Cell icon={<ListTodo size={20}/>} label={t('外部任务')} description={t('查看关联看板的任务状态与进度')} disabled={!activeHost} onClick={() => open('tasks')} />}
           <Cell settingsEntry="capabilities" icon={<PlugIcon />} label={t('Skills 与 MCP')} disabled={!activeHost} onClick={() => open('capabilities')} />
           <Cell icon={<CalendarClock />} label={t('定时任务')} disabled={!activeHost} onClick={() => open('schedules')} />
           <Cell settingsEntry="operations" icon={<ActivityIcon />} label={t('运行状态')} disabled={!activeHost} onClick={() => open('operations')} />

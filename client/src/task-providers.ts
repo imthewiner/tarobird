@@ -1,7 +1,9 @@
 import type { HubConnection } from "./connection.js";
 import {
-  taskDispatchResultSchema, taskProviderCatalogSchema, taskTitleMaxLength,
-  type TaskDispatchInput, type TaskDispatchResult, type TaskProviderCatalog, type TaskTarget,
+  taskDispatchResultSchema, taskProviderCatalogSchema, taskProviderTaskDetailResponseSchema,
+  taskProviderTasksSchema, taskTitleMaxLength,
+  type TaskDispatchInput, type TaskDispatchResult, type TaskProviderCatalog, type TaskProviderTaskDetailResponse,
+  type TaskProviderTasks, type TaskProviderTasksQuery, type TaskTarget,
 } from "../../src/client-protocol/task-providers.js";
 
 /** Target lists are cheap to keep and expensive to refetch (a board with a few
@@ -18,6 +20,20 @@ export async function dispatchTask(connection: HubConnection, input: TaskDispatc
     signal,
     body: JSON.stringify(input),
   }));
+}
+
+export async function loadProviderTasks(connection: HubConnection, query: TaskProviderTasksQuery, signal: AbortSignal): Promise<TaskProviderTasks> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  const queryString = params.toString();
+  return taskProviderTasksSchema.parse(await connection.http(`/api/task-providers/tasks${queryString ? `?${queryString}` : ""}`, { signal }));
+}
+
+export async function loadProviderTaskDetail(connection: HubConnection, providerId: string, id: string, signal: AbortSignal): Promise<TaskProviderTaskDetailResponse> {
+  const params = new URLSearchParams({ providerId, id });
+  return taskProviderTaskDetailResponseSchema.parse(await connection.http(`/api/task-providers/task?${params.toString()}`, { signal }));
 }
 
 export const taskTargetLabel = (target: TaskTarget) => {

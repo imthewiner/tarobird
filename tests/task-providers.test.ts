@@ -10,7 +10,7 @@ async function directory(): Promise<string> { return mkdtemp(path.join(os.tmpdir
 
 const provider = { id: "board", kind: "todolist" as const, name: "任务看板", baseUrl: "http://127.0.0.1:8420", token: "secret-token", enabled: true, defaultPriority: "P2" as const };
 
-function board(overrides: { tasks?: (body: unknown) => Response; unauthorized?: boolean } = {}) {
+function board(overrides: { tasks?: (body: unknown) => Response | Promise<Response>; unauthorized?: boolean } = {}) {
   return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const target = String(url);
     if (overrides.unauthorized) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
@@ -77,6 +77,92 @@ describe("task providers", () => {
     await hub.update({ requestId: "r1", providers: [provider] });
     await hub.dispatch({ providerId: "board", title: "第一版", requestId: "send-1" });
     await expect(hub.dispatch({ providerId: "board", title: "第二版", requestId: "send-1" })).rejects.toMatchObject({ code: "task_request_conflict" });
+  });
+
+  it("lists normalized board tasks with live progress and query filters", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify({
+        tasks: [
+          { id: "T-0117", title: "显示看板", priority: 2, priorityLabel: "P2", status: "doing", device: "local-box", project: "portal", run_device: "box", bot: "worker-a", owner: "worker-a", finished_by: "", hidden: 0, attempts: 2, due_at: "2026-12-26T00:00:00.000Z", created_at: "2026-12-25T00:00:00.000Z", updated_at: "2026-12-25T00:10:00.000Z", claimed_at: "2026-12-25T00:02:00.000Z", tags: ["ui", "task"] },
+          { id: "T-0001", title: "已完成任务", priority: 0, priorityLabel: "P0", status: "done", hidden: 0, attempts: 1, tags: "" },
+        ],
+        stats: { total: 4, by_status: { doing: 1, done: 1, todo: 2 }, hidden: 1, overdue: 1, bots: 3 },
+        runs: { "T-0117": { status: "running", bot: "worker-a", started_at: "2026-12-25T00:02:01.000Z", last_line: "shell 运行中", elapsed_seconds: 120, idle_seconds: 2, changed_count: 3, source: "client", log: "private" } },
+      }), { status: 200 });
+    }));
+    const dir = await directory(), hub = new HubTaskProviders(dir);
+    await hub.update({ requestId: "r1", providers: [provider] });
+    urls.length = 0;
+    const result = await hub.tasks({ providerId: "board", status: "all", q: "显示 任务", device: "local-box", project: "portal", limit: 50 });
+    expect(urls[0]).toContain("/api/tasks?");
+    expect(urls[0]).toContain("limit=50");
+    expect(urls[0]).toContain("status=all");
+    expect(urls[0]).toContain("q=%E6%98%BE%E7%A4%BA+%E4%BB%BB%E5%8A%A1");
+    expect(urls[0]).toContain("device=local-box");
+    expect(urls[0]).toContain("project=portal");
+    expect(result).toMatchObject({ providerId: "board", providerName: "任务看板" });
+    expect(result.tasks).toHaveLength(2);
+    expect(result.tasks[0]).toMatchObject({
+      id: "T-0117", status: "doing", priority: "P2", device: "local-box", project: "portal",
+      runDevice: "box", owner: "worker-a", attempts: 2, tags: ["ui", "task"],
+      run: { status: "running", lastLine: "shell 运行中", elapsedSeconds: 120, idleSeconds: 2, changedCount: 3, source: "client" },
+    });
+    expect(result.tasks[0]!.run && "log" in result.tasks[0]!.run).toBe(false);
+    expect(result.tasks[1]).toMatchObject({ id: "T-0001", priority: "P0", status: "done", tags: [], run: null });
+    expect(result.stats).toEqual({ total: 4, byStatus: { doing: 1, done: 1, todo: 2 }, hidden: 1, overdue: 1, bots: 3 });
+  });
+
+  it("loads one task's detail, recent events and live run tail", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      const target = String(url);
+      urls.push(target);
+      if (target.includes("/api/tasks/T-0117?events_limit=120")) return new Response(JSON.stringify({
+        id: "T-0117", title: "显示看板", body: "完整任务说明", result: "", priorityLabel: "P2", status: "doing",
+        device: "local-box", project: "portal", owner: "worker-a", attempts: 1, tags: ["ui"],
+        created_at: "2026-12-25T00:00:00.000Z", updated_at: "2026-12-25T00:10:00.000Z",
+        events: [{ actor: "worker-a", action: "progress", detail: "思考中…", at: "2026-12-25T00:10:01.000Z" }],
+        events_total: 87, events_truncated: true,
+      }), { status: 200 });
+      if (target.endsWith("/api/tasks/T-0117/run")) return new Response(JSON.stringify({
+        run: { status: "running", bot: "worker-a", last_line: "shell 运行中" },
+        alive: true, idle_seconds: 2, source: "client", tail: "思考中…\nshell 运行中",
+      }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    }));
+    const dir = await directory(), hub = new HubTaskProviders(dir);
+    await hub.update({ requestId: "r1", providers: [provider] });
+    urls.length = 0;
+    const result = await hub.taskDetail({ providerId: "board", id: "T-0117" });
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain("/api/tasks/T-0117?events_limit=120");
+    expect(urls[1]).toMatch(/\/api\/tasks\/T-0117\/run$/);
+    expect(result.task).toMatchObject({
+      id: "T-0117", status: "doing", priority: "P2", body: "完整任务说明", eventsTotal: 87, eventsTruncated: true,
+      run: { status: "running", alive: true, lastLine: "shell 运行中", idleSeconds: 2, tail: "思考中…\nshell 运行中" },
+    });
+    expect(result.events).toEqual([{ actor: "worker-a", action: "progress", detail: "思考中…", at: "2026-12-25T00:10:01.000Z" }]);
+  });
+
+  it("keeps task detail working when the board has no run endpoint", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("/api/tasks/T-0001?")) return new Response(JSON.stringify({ id: "T-0001", title: "待办", status: "todo", priorityLabel: "P3", body: "", result: "", events: [], events_total: 0, events_truncated: false }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    }));
+    const dir = await directory(), hub = new HubTaskProviders(dir);
+    await hub.update({ requestId: "r1", providers: [provider] });
+    const result = await hub.taskDetail({ providerId: "board", id: "T-0001" });
+    expect(result.task).toMatchObject({ id: "T-0001", status: "todo", priority: "P3", run: null });
+  });
+
+  it("reports unauthorized task reads like the target catalog", async () => {
+    vi.stubGlobal("fetch", board({ unauthorized: true }));
+    const dir = await directory(), hub = new HubTaskProviders(dir);
+    await hub.update({ requestId: "r1", providers: [provider] });
+    await expect(hub.tasks({ providerId: "board" })).rejects.toMatchObject({ code: "task_provider_unauthorized" });
+    await expect(hub.taskDetail({ providerId: "board", id: "T-0001" })).rejects.toMatchObject({ code: "task_provider_unauthorized" });
   });
 });
 

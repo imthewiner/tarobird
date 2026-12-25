@@ -4047,8 +4047,8 @@ Run focused tests before wider validation:
   `tests/runtime-state.test.ts`, `tests/usage-store.test.ts`.
 - Collaboration: `tests/bus-handler.test.ts`, `tests/bus.test.ts`,
   `tests/gateway-bus.test.ts` and `tests/host-cli-bot-messages.test.ts`.
-- Task providers (`@` device/project dispatch to an external tracker):
-  `tests/task-providers.test.ts`; see `docs/task-providers.md`.
+- Task providers (`@` device/project dispatch and the read-only external task
+  board): `tests/task-providers.test.ts`; see `docs/task-providers.md`.
 - Import/runtime boundaries: `tests/transport-retirement.test.ts`,
   `tests/no-feishu-guard.test.ts`; `npm run build` enforces the source graph.
 

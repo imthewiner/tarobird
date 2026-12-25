@@ -42,7 +42,7 @@ import { customAgentDeleteInputSchema, customAgentProbeInputSchema, customAgentS
 import { engineSettingsUpdateSchema } from "../client-protocol/engine-settings.js";
 import { HubWidgetSettings } from "./widget-settings.js";
 import { HubTaskProviders } from "./task-providers.js";
-import { taskDispatchInputSchema, taskProviderSettingsUpdateSchema } from "../client-protocol/task-providers.js";
+import { taskDispatchInputSchema, taskProviderSettingsUpdateSchema, type TaskProviderTasksQuery } from "../client-protocol/task-providers.js";
 import { automaticBackupSummary, readBackupSettings, updateBackupSettings } from "./backup-settings.js";
 import { backupSettingsUpdateSchema } from "../client-protocol/backup-settings.js";
 import { HubSideSessions } from "./side-sessions.js";
@@ -2944,6 +2944,36 @@ export class HubServer {
           throw new HubError("invalid_query", 400);
         }
         await reply(200, await this.taskProviders.catalog(refreshParam === "1")); return;
+      }
+      if (route === "/api/task-providers/tasks") {
+        if (req.method !== "GET") throw new HubError("method_not_allowed", 405);
+        await requireOwner();
+        const allowed = new Set(["providerId", "status", "q", "device", "project", "limit"]);
+        if ([...url.searchParams.keys()].some(key => !allowed.has(key))) throw new HubError("invalid_query", 400);
+        const limitRaw = url.searchParams.get("limit");
+        const limit = limitRaw === null || limitRaw === "" ? undefined : Number(limitRaw);
+        if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 500)) throw new HubError("invalid_query", 400);
+        const value = (key: string) => { const item = url.searchParams.get(key); return item === null || item === "" ? undefined : item; };
+        await reply(200, await this.taskProviders.tasks({
+          providerId: value("providerId"),
+          status: value("status") as TaskProviderTasksQuery["status"],
+          q: value("q"),
+          device: value("device"),
+          project: value("project"),
+          limit,
+        }));
+        return;
+      }
+      if (route === "/api/task-providers/task") {
+        if (req.method !== "GET") throw new HubError("method_not_allowed", 405);
+        await requireOwner();
+        const allowed = new Set(["providerId", "id"]);
+        if ([...url.searchParams.keys()].some(key => !allowed.has(key))) throw new HubError("invalid_query", 400);
+        await reply(200, await this.taskProviders.taskDetail({
+          providerId: url.searchParams.get("providerId") ?? "",
+          id: url.searchParams.get("id") ?? "",
+        }));
+        return;
       }
       if (route === "/api/task-providers/settings") {
         if (req.method === "GET") { await requireOwner(); await reply(200, await this.taskProviders.settings()); return; }

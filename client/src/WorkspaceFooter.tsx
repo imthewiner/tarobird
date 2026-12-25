@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { Activity, Archive, CalendarClock, Check, ChevronsUpDown, Cpu, FolderOpen, Monitor, MonitorCog, PanelsTopLeft, Plug, Plus, Puzzle, Settings, Wifi } from "lucide-react";
+import { Activity, Archive, CalendarClock, Check, ChevronsUpDown, Cpu, FolderOpen, ListTodo, Monitor, MonitorCog, PanelsTopLeft, Plug, Plus, Puzzle, Settings, Wifi } from "lucide-react";
 import { Avatar } from "./Avatar.js";
 import { DesktopMenu } from "./DesktopMenu.js";
 import { DesktopUpdateSidebarStatus, useDesktopUpdateState } from "./DesktopUpdates.js";
@@ -7,13 +7,14 @@ import { isDesktop } from "./desktop-bridge.js";
 import { t, useLocale } from "./i18n.js";
 import { hasScreenViewer } from "./mobile-screen-viewer-transport.js";
 
-export type WorkspaceTool = "profile" | "settings" | "connection" | "screen" | "files" | "capabilities" | "schedules" | "operations" | "resources" | "archives" | "plugins";
+export type WorkspaceTool = "profile" | "settings" | "connection" | "screen" | "files" | "tasks" | "capabilities" | "schedules" | "operations" | "resources" | "archives" | "plugins";
 type Props = {
   hostName: string; status: string; userId?: string; archivedCount: number;
   menuId: string; menuOpen: boolean; trigger: RefObject<HTMLButtonElement | null>;
   toggleMenu: () => void; closeMenu: () => void; open: (tool: WorkspaceTool) => void;
   openAdhd?: () => void; adhdBlocked?: boolean; manageHosts?: () => void; addHost?: () => void;
   resourcesAvailable?: boolean;
+  taskBoardAvailable?: boolean;
   /** Paired hosts (only with more than one); choosing one switches the App to it. */
   hosts?: { id: string; name: string; status: string; current: boolean }[]; selectHost?: (id: string) => void;
   /** True only in the currently visible desktop sidebar so hidden host workspaces don't duplicate status regions. */
@@ -21,7 +22,7 @@ type Props = {
 };
 
 /** One footer for the ordinary inbox and ADHD; actions retain their owning host. */
-export function WorkspaceFooter({ hostName, status, userId, archivedCount, menuId, menuOpen, trigger, toggleMenu, closeMenu, open, openAdhd, adhdBlocked, manageHosts, addHost, resourcesAvailable, hosts, selectHost, updateStatusVisible = true }: Props) {
+export function WorkspaceFooter({ hostName, status, userId, archivedCount, menuId, menuOpen, trigger, toggleMenu, closeMenu, open, openAdhd, adhdBlocked, manageHosts, addHost, resourcesAvailable, taskBoardAvailable, hosts, selectHost, updateStatusVisible = true }: Props) {
   useLocale();
   const updateState = useDesktopUpdateState();
   const updateReady = isDesktop() && updateState.phase === "ready";
@@ -44,6 +45,7 @@ export function WorkspaceFooter({ hostName, status, userId, archivedCount, menuI
         </> : <p className="desktop-menu-heading"><i className={`status-dot ${status}`}/><span>{t("当前主机：{0}", hostName)}</span><span className="desktop-menu-value">{statusLabel}</span></p>}
         {openAdhd && <button disabled={adhdBlocked} onClick={openAdhd}><PanelsTopLeft size={16}/><span className="desktop-menu-label">{t("ADHD 多对话面板")}</span></button>}
         <button onClick={() => open("files")}><FolderOpen size={16}/><span className="desktop-menu-label">{t("文件中心")}</span></button>
+        {taskBoardAvailable && <button onClick={() => open("tasks")}><ListTodo size={16}/><span className="desktop-menu-label">{t("外部任务")}</span></button>}
         <button onClick={() => open("capabilities")}><Plug size={16}/><span className="desktop-menu-label">{t("Skills 与 MCP")}</span></button>
         <button onClick={() => open("plugins")}><Puzzle size={16}/><span className="desktop-menu-label">{t("插件市场")}</span></button>
         <button onClick={() => open("schedules")}><CalendarClock size={16}/><span className="desktop-menu-label">{t("定时任务")}</span></button>
