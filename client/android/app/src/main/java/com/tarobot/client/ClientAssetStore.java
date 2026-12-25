@@ -78,6 +78,14 @@ final class ClientAssetStore {
         }
     }
 
+    /** Treats absent, JSON null and legacy literal "null" as no value. */
+    private static String optionalText(JSONObject object, String name) {
+        Object value = object.opt(name);
+        if (value == null || value == JSONObject.NULL) return "";
+        String text = String.valueOf(value).trim();
+        return "null".equals(text) ? "" : text;
+    }
+
     /** Pinned RSA public key from {@code res/raw/client_assets_pubkey}; null when the build has none. */
     static PublicKey pinnedKey(Context context) {
         int id = context.getResources().getIdentifier(PUBKEY_RESOURCE, "raw", context.getPackageName());
@@ -180,12 +188,12 @@ final class ClientAssetStore {
         delete(staging);
         if (!staging.mkdirs()) throw new BundleException("client_assets_staging_failed");
         try {
-            String baseVersion = manifest.optString("baseVersion", "");
+            String baseVersion = optionalText(manifest, "baseVersion");
             if (!baseVersion.isEmpty()) {
                 File base = versionDir(context, baseVersion);
                 JSONObject baseManifest = readManifest(context, baseVersion);
                 if (baseManifest == null || !base.isDirectory()) throw new BundleException("client_assets_missing_base");
-                String expectedBase = manifest.optString("baseDigest", "");
+                String expectedBase = optionalText(manifest, "baseDigest");
                 List<FileEntry> baseFiles = readFiles(baseManifest);
                 if (!expectedBase.isEmpty() && !expectedBase.equals(bundleDigest(baseFiles))) throw new BundleException("client_assets_base_changed");
                 copyTree(base, staging);

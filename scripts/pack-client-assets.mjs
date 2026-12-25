@@ -110,8 +110,9 @@ export function buildBundle(options) {
     appId: options.appId,
     version: options.version,
     digest: bundleDigest(files),
-    baseVersion: base ? base.version : null,
-    baseDigest: base ? base.digest : null,
+    // Full bundles omit these keys: Android's org.json optString() turns a JSON
+    // null into the literal string "null", which looks like a delta base.
+    ...(base ? { baseVersion: base.version, baseDigest: base.digest } : {}),
     removed,
     files: files.map(({ path, size, sha256: hash }) => ({ path, size, sha256: hash })),
   };
@@ -155,7 +156,7 @@ function main() {
     format: FORMAT, appId, android: {
       version, appVersionCode,
       archive: `${baseUrl}/${archiveName}`, manifest: `${baseUrl}/manifest.json`, signature: `${baseUrl}/manifest.sig`,
-      digest: built.manifest.digest, baseVersion: built.manifest.baseVersion, notes: arg(argv, "notes", ""),
+      digest: built.manifest.digest, baseVersion: built.manifest.baseVersion ?? null, notes: arg(argv, "notes", ""),
     },
   };
   writeFileSync(join(out, "latest.json"), `${JSON.stringify(feed, null, 2)}\n`);

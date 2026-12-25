@@ -38,7 +38,8 @@ test("full bundle is signed over canonical manifest bytes and contains every fil
   const built = buildBundle({ dist, version: "1.9.0", appId: "com.tarobot.client", key });
   assert.equal(built.manifest.format, 1);
   assert.equal(built.manifest.files.length, 3);
-  assert.equal(built.manifest.baseVersion, null);
+  assert.equal(Object.hasOwn(built.manifest, "baseVersion"), false);
+  assert.equal(Object.hasOwn(built.manifest, "baseDigest"), false);
   assert.deepEqual(zipEntries(built.zip).sort(), ["assets/app.css", "assets/app.js", "index.html"]);
   assert.equal(built.manifest.digest, bundleDigest(built.manifest.files));
 });
