@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { Capacitor } from "@capacitor/core";
 import { ArrowLeft, ChevronRight, ExternalLink, FileText, LoaderCircle, Search, X } from "lucide-react";
 import pkg from "../package.json";
 import { t, useLocale } from "./i18n.js";
@@ -84,7 +85,18 @@ export function AboutSettings({
   onNavigationChange?: (state: AboutNavigationState) => void;
 }) {
   const locale = useLocale();
+  const [nativeVersion, setNativeVersion] = useState<string>();
   const [view, setView] = useState<"about" | "acknowledgements">("about");
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let alive = true;
+    void import("@capacitor/app")
+      .then(({ App }) => App.getInfo())
+      .then((info) => { if (alive && info.version) setNativeVersion(info.version); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  const displayVersion = nativeVersion || pkg.version;
   const [entries, setEntries] = useState<AcknowledgementEntry[] | undefined>();
   const [loadError, setLoadError] = useState(false);
   const [query, setQuery] = useState("");
@@ -256,7 +268,7 @@ export function AboutSettings({
         <div className="about-hero">
           <div className="about-hero-title">
             <strong>TaroBird</strong>
-            <span className="about-version">v{pkg.version}</span>
+            <span className="about-version">v{displayVersion}</span>
           </div>
           <p className="about-hero-summary">
             {t("桌面与移动端 AI 工作台，支持自托管主机与多引擎协作。")}
@@ -268,7 +280,7 @@ export function AboutSettings({
             </div>
             <div>
               <dt>{t("版本号")}</dt>
-              <dd><code>{pkg.version}</code></dd>
+              <dd><code>{displayVersion}</code></dd>
             </div>
           </dl>
         </div>
