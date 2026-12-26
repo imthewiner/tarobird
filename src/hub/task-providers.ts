@@ -3,13 +3,16 @@ import { open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import {
-  TASK_PROVIDER_MAX, taskDispatchInputSchema, taskProviderActionRequestSchema, taskProviderEventSchema,
-  taskProviderPendingSchema, taskProviderRunDetailSchema,
+  TASK_PROVIDER_MAX, taskAttachmentMaxBytes, taskDispatchInputSchema, taskProviderActionRequestSchema, taskProviderAttachmentDownloadSchema,
+  taskProviderAttachmentQuerySchema, taskProviderAttachmentSchema, taskProviderAttachmentUploadResultSchema,
+  taskProviderAttachmentUploadSchema, taskProviderEventSchema, taskProviderPendingSchema, taskProviderRunDetailSchema,
   taskProviderSettingsUpdateSchema, taskProviderTaskDetailResponseSchema, taskProviderTaskDetailSchema,
   taskProviderTaskQuerySchema, taskProviderTaskRunQuerySchema, taskProviderTaskRunResponseSchema,
   taskProviderTaskSchema, taskProviderTaskStatsSchema, taskProviderTasksQuerySchema,
   taskProviderTasksSchema, taskProviderTranscriptPartSchema, taskTranscriptMaxBytes, taskTranscriptMaxParts,
-  type TaskDispatchInput, type TaskDispatchResult, type TaskProviderAction, type TaskProviderCatalog,
+  type TaskDispatchInput, type TaskDispatchResult, type TaskProviderAction, type TaskProviderAttachment,
+  type TaskProviderAttachmentDownload, type TaskProviderAttachmentQuery, type TaskProviderAttachmentUpload,
+  type TaskProviderAttachmentUploadResult, type TaskProviderCatalog,
   type TaskProviderConfig, type TaskProviderEvent, type TaskProviderFormAnswer, type TaskProviderPending,
   type TaskProviderQuestionField, type TaskProviderQuestionOption, type TaskProviderRun,
   type TaskProviderRunDetail, type TaskProviderSettingsUpdate, type TaskProviderSummary, type TaskProviderTask,
@@ -25,6 +28,7 @@ const FILE_NAME = "task-providers.json";
 const TARGET_CACHE_MS = 30_000;
 const FETCH_TIMEOUT_MS = 8_000;
 const TASKS_TIMEOUT_MS = 12_000;
+const ATTACHMENT_TIMEOUT_MS = 60_000;
 const TASK_EVENT_LIMIT = 120;
 const TASK_LIST_LIMIT = 200;
 const TASK_LIST_MAX = 500;
@@ -240,15 +244,34 @@ function normalizeTask(row: unknown, runs: Record<string, unknown>, fallbackPrio
     bot: str(row.bot ?? row.bot_name, 120),
     owner: str(row.owner, 120),
     finishedBy: str(row.finished_by, 120),
+    createdBy: str(row.created_by ?? row.createdBy, 120),
     hidden: row.hidden === true || row.hidden === 1,
     attempts: countOf(row.attempts),
     dueAt: str(row.due_at, 64),
+    estMinutes: countOf(row.est_minutes ?? row.estMinutes),
+    cycle: str(row.cycle, 32) || "once",
+    cycleInterval: countOf(row.cycle_interval ?? row.cycleInterval),
     createdAt: str(row.created_at, 64),
     updatedAt: str(row.updated_at, 64),
     claimedAt: str(row.claimed_at, 64),
     tags: list(row.tags).map(value => str(value, 120).trim()).filter(Boolean).slice(0, 64),
     run: normalizeRun(runs[id]),
   };
+}
+
+function normalizeAttachment(raw: unknown, fallbackTaskId = ""): TaskProviderAttachment | null {
+  if (!isRecord(raw)) return null;
+  const id = typeof raw.id === "number" && Number.isFinite(raw.id) ? String(Math.round(raw.id)) : str(raw.id, 64).trim();
+  if (!id) return null;
+  return taskProviderAttachmentSchema.parse({
+    id,
+    taskId: str(raw.task_id ?? raw.taskId, 64) || fallbackTaskId,
+    name: str(raw.name, 300) || `attachment-${id}`,
+    mime: str(raw.mime, 120),
+    size: countOf(raw.size),
+    createdAt: str(raw.created_at ?? raw.createdAt, 64),
+    createdBy: str(raw.created_by ?? raw.createdBy, 120),
+  });
 }
 
 function normalizeStats(raw: unknown, tasks: readonly TaskProviderTask[]): TaskProviderTaskStats {
@@ -295,6 +318,9 @@ interface TaskProviderAdapter {
   getTask(provider: StoredProvider, id: string, signal: AbortSignal): Promise<{ task: TaskProviderTaskDetail; events: TaskProviderEvent[] }>;
   getRun(provider: StoredProvider, id: string, signal: AbortSignal): Promise<TaskProviderRunDetail | null>;
   act(provider: StoredProvider, id: string, action: TaskProviderAction, signal: AbortSignal): Promise<{ task: TaskProviderTaskDetail; events: TaskProviderEvent[] }>;
+  getAttachment(provider: StoredProvider, taskId: string, attachmentId: string, signal: AbortSignal): Promise<{ data: Buffer; name: string; mime: string }>;
+  uploadAttachment(provider: StoredProvider, taskId: string, input: TaskProviderAttachmentUpload, signal: AbortSignal): Promise<TaskProviderAttachment>;
+  deleteAttachment(provider: StoredProvider, taskId: string, attachmentId: string, signal: AbortSignal): Promise<void>;
 }
 
 function endpoint(provider: StoredProvider, route: string): string {
@@ -327,6 +353,40 @@ async function call(provider: StoredProvider, route: string, init: { method: str
     throw rejected;
   }
   return payload;
+}
+
+async function callBuffer(provider: StoredProvider, route: string, signal: AbortSignal) {
+  const token = provider.token.trim();
+  let response: Response;
+  try {
+    response = await fetch(endpoint(provider, route), {
+      method: "GET",
+      headers: { Accept: "*/*", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      signal,
+    });
+  } catch (error) {
+    const timeout = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+    throw new HubError(timeout ? "task_provider_timeout" : "task_provider_unreachable", 502);
+  }
+  if (response.status === 401 || response.status === 403) throw new HubError("task_provider_unauthorized", 401);
+  if (response.status === 404) throw new HubError("task_provider_not_found", 404);
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    let reason = `HTTP ${response.status}`;
+    try {
+      const payload = text ? JSON.parse(text) : null;
+      if (isRecord(payload) && typeof payload.error === "string") reason = str(payload.error, 160);
+    } catch { /* keep the generic status reason */ }
+    const rejected = new HubError("task_provider_rejected", 502);
+    rejected.message = `task_provider_rejected: ${reason}`;
+    throw rejected;
+  }
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const star = /filename\*=UTF-8''([^;\s]+)/i.exec(disposition);
+  let name = "";
+  if (star?.[1]) { try { name = decodeURIComponent(star[1]); } catch { /* ignore malformed header */ } }
+  const mime = (response.headers.get("content-type") ?? "").split(";", 1)[0]!.trim();
+  return { data: Buffer.from(await response.arrayBuffer()), name, mime };
 }
 
 const todolist: TaskProviderAdapter = {
@@ -374,6 +434,7 @@ const todolist: TaskProviderAdapter = {
     const params = new URLSearchParams();
     params.set("limit", String(Math.max(1, Math.min(query.limit ?? TASK_LIST_LIMIT, TASK_LIST_MAX))));
     if (query.status) params.set("status", query.status);
+    if (query.hidden === "all") params.set("hidden", "all");
     if (query.q) params.set("q", query.q);
     if (query.device) params.set("device", query.device);
     if (query.project) params.set("project", query.project);
@@ -408,6 +469,10 @@ const todolist: TaskProviderAdapter = {
       result: str(raw.result, 20_000),
       eventsTotal: numberOf(raw.events_total) === undefined ? events.length : countOf(raw.events_total),
       eventsTruncated: raw.events_truncated === true,
+      attachments: list(raw.attachments)
+        .map(entry => normalizeAttachment(entry, base.id))
+        .filter((attachment): attachment is TaskProviderAttachment => !!attachment)
+        .slice(0, 200),
       run,
     });
     return { task, events };
@@ -445,6 +510,11 @@ const todolist: TaskProviderAdapter = {
         if (patch.body !== undefined) body.body = patch.body;
         if (patch.priority !== undefined) body.priority = patch.priority;
         if (patch.due !== undefined) body.due_at = patch.due;
+        if (patch.estMinutes !== undefined) body.est_minutes = patch.estMinutes;
+        if (patch.cycle !== undefined) body.cycle = patch.cycle;
+        if (patch.cycleInterval !== undefined) body.cycle_interval = patch.cycleInterval;
+        if (patch.device !== undefined) body.device = patch.device;
+        if (patch.project !== undefined) body.project = patch.project;
         if (patch.tags !== undefined) body.tags = patch.tags;
         if (patch.bot !== undefined) body.bot = patch.bot;
         if (patch.hidden !== undefined) body.hidden = patch.hidden;
@@ -454,6 +524,23 @@ const todolist: TaskProviderAdapter = {
       }
     }
     return todolist.getTask(provider, id, signal);
+  },
+  async getAttachment(provider, taskId, attachmentId, signal) {
+    return callBuffer(provider, `/api/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(attachmentId)}`, signal);
+  },
+  async uploadAttachment(provider, taskId, input, signal) {
+    const payload = await call(provider, `/api/tasks/${encodeURIComponent(taskId)}/attachments`, {
+      method: "POST",
+      signal,
+      body: { name: input.name, type: input.mime ?? "", data: input.data, actor: "tarobird" },
+      notFound: true,
+    });
+    const attachment = normalizeAttachment(payload, taskId);
+    if (!attachment) throw new HubError("task_provider_response_invalid", 502);
+    return attachment;
+  },
+  async deleteAttachment(provider, taskId, attachmentId, signal) {
+    await call(provider, `/api/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(attachmentId)}`, { method: "DELETE", signal, notFound: true });
   },
 };
 
@@ -636,6 +723,38 @@ export class HubTaskProviders {
       providerId: provider.id, providerName: provider.name,
       task: result.task, events: result.events, fetchedAt: Date.now(),
     });
+  }
+
+  /** Download one task attachment through the Host so the provider token never reaches clients. */
+  async taskAttachmentDownload(raw: TaskProviderAttachmentQuery): Promise<TaskProviderAttachmentDownload> {
+    const query = taskProviderAttachmentQuerySchema.parse(raw);
+    const stored = await this.read();
+    const provider = this.selectedProvider(stored, query.providerId);
+    const fetched = await adapters[provider.kind].getAttachment(provider, query.id, query.attachmentId, AbortSignal.timeout(ATTACHMENT_TIMEOUT_MS));
+    if (fetched.data.length > taskAttachmentMaxBytes) throw new HubError("task_provider_response_invalid", 502);
+    return taskProviderAttachmentDownloadSchema.parse({
+      providerId: provider.id, taskId: query.id, attachmentId: query.attachmentId,
+      name: fetched.name, mime: fetched.mime || "application/octet-stream",
+      size: fetched.data.length, data: fetched.data.toString("base64"),
+    });
+  }
+
+  /** Upload one attachment to a task. The payload is base64 so the Host can
+   * enforce a byte limit before forwarding it to the provider. */
+  async taskAttachmentUpload(raw: TaskProviderAttachmentUpload): Promise<TaskProviderAttachmentUploadResult> {
+    const input = taskProviderAttachmentUploadSchema.parse(raw);
+    const stored = await this.read();
+    const provider = this.selectedProvider(stored, input.providerId);
+    const attachment = await adapters[provider.kind].uploadAttachment(provider, input.id, input, AbortSignal.timeout(ATTACHMENT_TIMEOUT_MS));
+    return taskProviderAttachmentUploadResultSchema.parse({ providerId: provider.id, taskId: input.id, attachment });
+  }
+
+  async taskAttachmentDelete(raw: TaskProviderAttachmentQuery): Promise<{ ok: true }> {
+    const query = taskProviderAttachmentQuerySchema.parse(raw);
+    const stored = await this.read();
+    const provider = this.selectedProvider(stored, query.providerId);
+    await adapters[provider.kind].deleteAttachment(provider, query.id, query.attachmentId, AbortSignal.timeout(ATTACHMENT_TIMEOUT_MS));
+    return { ok: true };
   }
 
   private selectedProvider(stored: Stored, providerId?: string): StoredProvider {

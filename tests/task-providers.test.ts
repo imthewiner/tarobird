@@ -149,6 +149,63 @@ describe("task providers", () => {
     expect(result.events).toEqual([{ actor: "worker-a", action: "progress", detail: "思考中…", at: "2026-12-25T00:10:01.000Z" }]);
   });
 
+  it("normalizes extended task fields, attachment metadata and hidden listing", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      const target = String(url);
+      urls.push(target);
+      if (target.includes("/api/tasks?")) return new Response(JSON.stringify({
+        tasks: [{ id: "T-0200", title: "扩展字段", priorityLabel: "P1", status: "review", hidden: 0, est_minutes: 30, cycle: "weekly", cycle_interval: 0, created_by: "alice", tags: ["a"] }],
+        stats: {}, runs: {},
+      }), { status: 200 });
+      if (target.includes("/api/tasks/T-0200?")) return new Response(JSON.stringify({
+        id: "T-0200", title: "扩展字段", priorityLabel: "P1", status: "review", hidden: 0, est_minutes: 30,
+        cycle: "weekly", cycle_interval: 2, created_by: "alice", body: "说明", result: "",
+        attachments: [{ id: 7, task_id: "T-0200", name: "a.png", mime: "image/png", size: 12, created_at: "2026-12-25T00:00:00.000Z", created_by: "owner" }],
+        events: [], events_total: 0, events_truncated: false,
+      }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    }));
+    const dir = await directory(), hub = new HubTaskProviders(dir);
+    await hub.update({ requestId: "r1", providers: [provider] });
+    urls.length = 0;
+    const list = await hub.tasks({ providerId: "board", status: "all", hidden: "all" });
+    expect(urls[0]).toContain("status=all");
+    expect(urls[0]).toContain("hidden=all");
+    expect(list.tasks[0]).toMatchObject({ estMinutes: 30, cycle: "weekly", cycleInterval: 0, createdBy: "alice" });
+    const detail = await hub.taskDetail({ providerId: "board", id: "T-0200" });
+    expect(detail.task).toMatchObject({ estMinutes: 30, cycle: "weekly", cycleInterval: 2, createdBy: "alice" });
+    expect(detail.task.attachments).toEqual([{
+      id: "7", taskId: "T-0200", name: "a.png", mime: "image/png", size: 12,
+      createdAt: "2026-12-25T00:00:00.000Z", createdBy: "owner",
+    }]);
+  });
+
+  it("proxies attachment upload, download and delete through the Host adapter", async () => {
+    const requests: Array<{ url: string; method: string; body?: unknown; auth?: string }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const target = String(url), method = init?.method ?? "GET";
+      requests.push({ url: target, method, body: init?.body ? JSON.parse(String(init.body)) : undefined, auth: new Headers(init?.headers).get("authorization") ?? undefined });
+      if (target.endsWith("/api/tasks/T-0200/attachments") && method === "POST") return new Response(JSON.stringify({
+        id: 8, task_id: "T-0200", name: "note.txt", mime: "text/plain", size: 5, created_at: "2026-12-25T00:00:00.000Z", created_by: "tarobird",
+      }), { status: 201 });
+      if (target.endsWith("/api/tasks/T-0200/attachments/8") && method === "GET") return new Response("hello", { status: 200, headers: { "content-type": "text/plain; charset=utf-8", "content-disposition": "attachment; filename*=UTF-8''note.txt" } });
+      if (target.endsWith("/api/tasks/T-0200/attachments/8") && method === "DELETE") return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    }));
+    const dir = await directory(), hub = new HubTaskProviders(dir);
+    await hub.update({ requestId: "r1", providers: [provider] });
+    requests.length = 0;
+    const uploaded = await hub.taskAttachmentUpload({ providerId: "board", id: "T-0200", name: "note.txt", mime: "text/plain", data: Buffer.from("hello").toString("base64") });
+    expect(uploaded).toMatchObject({ providerId: "board", taskId: "T-0200", attachment: { id: "8", taskId: "T-0200", name: "note.txt", mime: "text/plain", size: 5, createdBy: "tarobird" } });
+    expect(requests[0]).toMatchObject({ method: "POST", auth: "Bearer secret-token", body: { name: "note.txt", type: "text/plain", data: "aGVsbG8=", actor: "tarobird" } });
+    const downloaded = await hub.taskAttachmentDownload({ id: "T-0200", attachmentId: "8" });
+    expect(downloaded).toMatchObject({ providerId: "board", taskId: "T-0200", attachmentId: "8", name: "note.txt", mime: "text/plain", size: 5, data: "aGVsbG8=" });
+    expect(requests[1]).toMatchObject({ url: `${provider.baseUrl}/api/tasks/T-0200/attachments/8`, method: "GET", auth: "Bearer secret-token" });
+    await hub.taskAttachmentDelete({ providerId: "board", id: "T-0200", attachmentId: "8" });
+    expect(requests[2]).toMatchObject({ url: `${provider.baseUrl}/api/tasks/T-0200/attachments/8`, method: "DELETE", auth: "Bearer secret-token" });
+  });
+
   it("keeps task detail working when the board has no run endpoint", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
       if (String(url).includes("/api/tasks/T-0001?")) return new Response(JSON.stringify({ id: "T-0001", title: "待办", status: "todo", priorityLabel: "P3", body: "", result: "", events: [], events_total: 0, events_truncated: false }), { status: 200 });
@@ -272,6 +329,7 @@ describe("task providers", () => {
       { action: { type: "claim" }, suffix: "/claim", method: "POST", body: { actor: "tarobird" } },
       { action: { type: "claim", bot: "worker-b" }, suffix: "/claim", method: "POST", body: { bot: "worker-b", actor: "worker-b" } },
       { action: { type: "update", patch: { title: "新标题", due: "2026-12-31", priority: "P1", tags: ["a", "b"], bot: "worker-b", hidden: true, result: "完成" } }, suffix: "", method: "PATCH", body: { title: "新标题", due_at: "2026-12-31", priority: "P1", tags: ["a", "b"], bot: "worker-b", hidden: true, result: "完成" } },
+      { action: { type: "update", patch: { estMinutes: 45, cycle: "interval", cycleInterval: 2, device: "local-box", project: "portal" } }, suffix: "", method: "PATCH", body: { est_minutes: 45, cycle: "interval", cycle_interval: 2, device: "local-box", project: "portal" } },
     ];
     for (const testCase of cases) {
       requests.length = 0;
@@ -309,6 +367,9 @@ describe("task providers", () => {
         calls.push({ url: target, method: "POST", body: JSON.parse(String(init.body)) });
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
       }
+      if (init?.method === "POST" && target.endsWith("/api/tasks/T-0120/attachments")) return new Response(JSON.stringify({ id: "9", task_id: "T-0120", name: "a.txt", mime: "text/plain", size: 1, created_at: "2026-12-25T00:00:00.000Z", created_by: "tarobird" }), { status: 201 });
+      if (target.endsWith("/api/tasks/T-0120/attachments/9") && init?.method === "DELETE") return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      if (target.endsWith("/api/tasks/T-0120/attachments/9")) return new Response("x", { status: 200, headers: { "content-type": "text/plain" } });
       if (target.endsWith("/api/tasks/T-0120/run")) return new Response(JSON.stringify({ run: { status: "running", transcript: [{ t: "text", text: "运行中", done: true }] }, alive: true, tail: "运行中" }), { status: 200 });
       if (target.includes("/api/tasks/T-0120?")) return new Response(JSON.stringify({ id: "T-0120", title: "路由测试", status: "review", priorityLabel: "P2", body: "", result: "", tags: [], events: [], events_total: 0, events_truncated: false }), { status: 200 });
       return new Response("{}", { status: 404 });
@@ -339,6 +400,18 @@ describe("task providers", () => {
       expect(action.status).toBe(200);
       expect(action.body.task.id).toBe("T-0120");
       expect(calls).toEqual([{ url: `${provider.baseUrl}/api/tasks/T-0120/answer`, method: "POST", body: { text: "继续" } }]);
+      const upload = await api("/api/task-providers/task/attachment", { method: "POST", body: { providerId: "board", id: "T-0120", name: "a.txt", mime: "text/plain", data: "eA==" } });
+      expect(upload.status).toBe(200);
+      expect(upload.body.attachment).toMatchObject({ id: "9", taskId: "T-0120", name: "a.txt", mime: "text/plain" });
+      const download = await api("/api/task-providers/task/attachment?providerId=board&id=T-0120&attachmentId=9");
+      expect(download.status).toBe(200);
+      expect(download.body).toMatchObject({ providerId: "board", taskId: "T-0120", attachmentId: "9", data: "eA==", size: 1 });
+      const removed = await api("/api/task-providers/task/attachment?providerId=board&id=T-0120&attachmentId=9", { method: "DELETE" });
+      expect(removed.status).toBe(200);
+      expect(removed.body).toEqual({ ok: true });
+      expect((await api("/api/task-providers/task/attachment?providerId=board&id=T-0120&attachmentId=../../x")).status).toBe(400);
+      expect((await api("/api/task-providers/task/attachment", { method: "POST", body: { providerId: "board", id: "T-0120", name: "a.txt", data: "not base64!" } })).status).toBe(400);
+      expect((await api("/api/task-providers/task/attachment", { method: "POST", body: { providerId: "board", id: "T-0120", name: "", data: "eA==" } })).status).toBe(400);
       // Strict query/body validation.
       expect((await api("/api/task-providers/task/run?providerId=board&id=T-0120&extra=1")).status).toBe(400);
       expect((await api("/api/task-providers/task/run?providerId=board")).status).toBe(400);
@@ -356,6 +429,8 @@ describe("task providers", () => {
       await hub.store.db.run("UPDATE users SET role='member' WHERE id='owner'");
       expect((await api("/api/task-providers/task/run?providerId=board&id=T-0120")).status).toBe(403);
       expect((await api("/api/task-providers/task/action", { method: "POST", body: { providerId: "board", id: "T-0120", action: { type: "answer", text: "ok" } } })).status).toBe(403);
+      expect((await api("/api/task-providers/task/attachment?providerId=board&id=T-0120&attachmentId=9")).status).toBe(403);
+      expect((await api("/api/task-providers/task/attachment", { method: "POST", body: { providerId: "board", id: "T-0120", name: "a.txt", data: "eA==" } })).status).toBe(403);
     } finally {
       await hub.close();
       await rm(root, { recursive: true, force: true });

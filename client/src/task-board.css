@@ -364,3 +364,46 @@
   .task-board-search input { min-height: 40px; font-size: 14px; }
   .task-board-back { min-height: 40px; }
 }
+
+.task-board-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.task-board-hidden-toggle { min-height: 32px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 12px; }
+.task-board-hidden-toggle[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.task-board-detail-actions { display: inline-flex; align-items: center; gap: 6px; }
+.task-board-open-conversation { min-height: 32px; padding: 4px 11px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent); color: var(--bg); font-size: 12px; font-weight: 600; }
+.task-board-hidden-badge { display: inline-flex; align-items: center; padding: 1px 7px; border: 1px dashed var(--border-strong); border-radius: 999px; color: var(--muted); font-size: 10.5px; font-weight: 600; }
+.task-board-attachments ul { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.task-board-attachments li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); font-size: 12px; }
+.task-board-attachments li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-board-attachments li small { flex: none; color: var(--muted); font-size: 10.5px; }
+
+.task-board-create-open { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 11px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent); color: var(--bg); font-size: 12px; font-weight: 600; }
+.task-board-create-open:disabled { opacity: .55; }
+.task-board-notice { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; line-height: 1.5; }
+.task-board-create-form { display: flex; flex-direction: column; gap: 9px; min-width: min(620px, 86vw); }
+.task-board-create-form label { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--muted); font-size: 11.5px; }
+.task-board-create-form input:not([type="file"]), .task-board-create-form select, .task-board-create-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.task-board-create-form textarea { resize: vertical; }
+.task-board-create-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 10px; }
+.task-board-create-files { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.task-board-create-files-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.task-board-create-files-head small { color: var(--muted); font-size: 11px; }
+.task-board-create-file-pick { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text) !important; font-size: 12px !important; cursor: pointer; }
+.task-board-create-files ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 140px; overflow: auto; }
+.task-board-create-files li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; border-radius: 6px; background: var(--bg); font-size: 12px; }
+.task-board-create-files li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-board-create-files li small { flex: none; color: var(--muted); font-size: 10.5px; }
+.task-board-create-files li button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--red); }
+.task-board-create-files li button:hover { background: var(--red-soft); }
+@media (max-width: 760px), (hover: none) and (pointer: coarse) {
+  .task-board-create-form { min-width: 0; }
+}

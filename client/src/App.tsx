@@ -905,15 +905,20 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   const taskProvidersAvailable = !!state.taskProvidersAvailable && state.user?.role === "owner";
   const taskBoardAvailable = taskProvidersAvailable && !!state.taskProviderTasksAvailable;
   const taskActionsAvailable = taskBoardAvailable && !!state.taskProviderActionsAvailable;
+  const taskAttachmentsAvailable = taskActionsAvailable && !!state.taskProviderAttachmentsAvailable;
+  const taskControlAvailable = taskActionsAvailable && !!state.taskProviderControlAvailable;
   const [selectedExternalTask, setSelectedExternalTask] = useState<ExternalTaskSelection>();
+  const [externalTaskFromBoard, setExternalTaskFromBoard] = useState(false);
   const [externalTaskRevision, setExternalTaskRevision] = useState(0);
   const externalTasksOnline = state.status === "online";
   const externalTasksEnabled = preferences.showExternalTasks === true && taskBoardAvailable && state.user?.role === "owner";
-  const activeExternalTask = externalTasksEnabled ? selectedExternalTask : undefined;
+  const activeExternalTask = taskBoardAvailable && state.user?.role === "owner" && (externalTasksEnabled || externalTaskFromBoard) ? selectedExternalTask : undefined;
   useEffect(() => {
-    if (!externalTasksEnabled && selectedExternalTask) setSelectedExternalTask(undefined);
-  }, [externalTasksEnabled, selectedExternalTask]);
+    if (!taskBoardAvailable && selectedExternalTask) { setSelectedExternalTask(undefined); setExternalTaskFromBoard(false); }
+    else if (!externalTasksEnabled && !externalTaskFromBoard && selectedExternalTask) setSelectedExternalTask(undefined);
+  }, [externalTasksEnabled, externalTaskFromBoard, selectedExternalTask, taskBoardAvailable]);
   const openExternalTask = (selection: ExternalTaskSelection) => {
+    setExternalTaskFromBoard(false);
     setSelectedExternalTask(selection);
     setSidebar(false);
     setDetails(false);
@@ -925,8 +930,13 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     setScreenOpened(false);
     setWorkspaceOpen(false);
   };
+  const openExternalTaskFromBoard = (selection: ExternalTaskSelection) => {
+    openExternalTask(selection);
+    setExternalTaskFromBoard(true);
+  };
   const closeExternalTask = () => {
     setSelectedExternalTask(undefined);
+    setExternalTaskFromBoard(false);
     if (phone) setSidebar(true);
   };
   const externalTasksNode = (variant: "sidebar" | "mobile") => {
@@ -2958,6 +2968,8 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
       providerId={activeExternalTask.providerId}
       taskId={activeExternalTask.taskId}
       actionsAvailable={taskActionsAvailable}
+      attachmentsAvailable={taskAttachmentsAvailable}
+      controlAvailable={taskControlAvailable}
       online={externalTasksOnline}
       readOnly={connection.isReadOnly}
       visible={visible && (!phone || !sidebar)}
@@ -3197,7 +3209,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     }
     setCapabilityHelp(undefined); setCapabilities(false); setSidebar(false); closeSearch(); setFocusTarget(undefined); if (!phone) pendingComposerFocus.current = conversation.id;
   }}/> }
-  {taskBoardOpen && taskBoardAvailable && <TaskBoardPanel connection={connection} close={() => setTaskBoardOpen(false)}/>}
+  {taskBoardOpen && taskBoardAvailable && <TaskBoardPanel connection={connection} close={() => setTaskBoardOpen(false)} actionsAvailable={taskActionsAvailable} attachmentsAvailable={taskAttachmentsAvailable} controlAvailable={taskControlAvailable} onOpenTask={openExternalTaskFromBoard}/>}
   {operations && <OperationsPanel connection={connection} initialBot={operationBot} initialView={operationBot?.view} close={() => { setOperations(false); setOperationBot(undefined); }}/> }
   {resourcesOpen && !pane && (
     phone

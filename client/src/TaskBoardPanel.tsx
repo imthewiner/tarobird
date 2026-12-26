@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Activity, AlertTriangle, Bot, CalendarClock, ChevronLeft, ChevronRight, CircleCheck, Clock3,
-  Folder, Inbox, Info, ListTodo, LoaderCircle, Monitor, RefreshCw, Search, Tag,
+  Folder, Inbox, Info, ListTodo, LoaderCircle, Monitor, Paperclip, Plus, RefreshCw, Search, Tag, Trash2, Upload,
 } from "lucide-react";
 import type {
   TaskProviderCatalog, TaskProviderEvent, TaskProviderTask, TaskProviderTaskDetail,
@@ -11,12 +11,13 @@ import type { HubConnection } from "./connection.js";
 import { CreationDialog } from "./CreationDialog.js";
 import { t, useLocale } from "./i18n.js";
 import { durationText, eventActionLabel, runStatusLabel, statusLabel, taskErrorText, taskMatchesQuery, taskTimeText as timeText } from "./task-board-common.js";
-import { loadProviderTaskDetail, loadProviderTasks, loadTaskCatalog } from "./task-providers.js";
+import { dispatchTask, fileToBase64, loadProviderTaskDetail, loadProviderTasks, loadTaskCatalog, sendProviderTaskAction, uploadProviderTaskAttachment } from "./task-providers.js";
+import { taskAttachmentMaxBytes } from "../../src/client-protocol/task-providers.js";
 import "./task-board.css";
 
-type TaskFilter = "all" | "doing" | "todo" | "review" | "attention" | "done";
+type TaskFilter = "all" | "doing" | "todo" | "review" | "attention" | "done" | "cancelled";
 
-const FILTERS: readonly TaskFilter[] = ["all", "doing", "todo", "review", "attention", "done"];
+const FILTERS: readonly TaskFilter[] = ["all", "doing", "todo", "review", "attention", "done", "cancelled"];
 const LIST_POLL_MS = 15_000;
 const DETAIL_POLL_MS = 6_000;
 
@@ -26,7 +27,25 @@ function matchesFilter(task: TaskProviderTask, filter: TaskFilter): boolean {
   return task.status === filter;
 }
 
-export function TaskBoardPanel({ connection, close }: { connection: HubConnection; close: () => void }) {
+function cycleLabel(value: string): string {
+  switch (value) {
+    case "daily": return t("每天");
+    case "weekly": return t("每周");
+    case "monthly": return t("每月");
+    case "interval": return t("按间隔天数");
+    case "once": return t("单次");
+    default: return value;
+  }
+}
+
+export function TaskBoardPanel({ connection, close, actionsAvailable = false, attachmentsAvailable = false, controlAvailable = false, onOpenTask }: {
+  connection: HubConnection;
+  close: () => void;
+  actionsAvailable?: boolean;
+  attachmentsAvailable?: boolean;
+  controlAvailable?: boolean;
+  onOpenTask?: (selection: { providerId: string; taskId: string }) => void;
+}) {
   const locale = useLocale();
   const online = useSyncExternalStore(
     useCallback(notify => connection.subscribe(notify), [connection]),
@@ -40,7 +59,13 @@ export function TaskBoardPanel({ connection, close }: { connection: HubConnectio
   const [catalogError, setCatalogError] = useState("");
   const [listError, setListError] = useState("");
   const [filter, setFilter] = useState<TaskFilter>("all");
+  const [showHidden, setShowHidden] = useState(false);
   const [query, setQuery] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const [createFiles, setCreateFiles] = useState<File[]>([]);
+  const [createNotice, setCreateNotice] = useState("");
   const [selected, setSelected] = useState<{ providerId: string; id: string }>();
   const [detail, setDetail] = useState<TaskProviderTaskDetailResponse>();
   const [detailLoading, setDetailLoading] = useState(false);
@@ -75,14 +100,14 @@ export function TaskBoardPanel({ connection, close }: { connection: HubConnectio
     return () => controller.abort();
   }, [connection, online]);
 
-  const loadTasks = useCallback(async (provider: string, quiet: boolean) => {
+  const loadTasks = useCallback(async (provider: string, quiet: boolean, includeHidden: boolean) => {
     listAbort.current?.abort();
     const controller = new AbortController();
     listAbort.current = controller;
     const seq = ++listSeq.current;
     if (!quiet) setLoading(true);
     try {
-      const next = await loadProviderTasks(connection, { providerId: provider, limit: 500 }, controller.signal);
+      const next = await loadProviderTasks(connection, { providerId: provider, status: "all", ...(includeHidden ? { hidden: "all" as const } : {}), limit: 500 }, controller.signal);
       if (controller.signal.aborted || seq !== listSeq.current) return;
       setData(next);
       setListError("");
@@ -105,16 +130,16 @@ export function TaskBoardPanel({ connection, close }: { connection: HubConnectio
     setDetail(undefined);
     setDetailError("");
     if (!online || !providerId) return;
-    void loadTasks(providerId, false);
+    void loadTasks(providerId, false, showHidden);
     const timer = setInterval(() => {
-      if (!document.hidden && connection.state.status === "online") void loadTasks(providerId, true);
+      if (!document.hidden && connection.state.status === "online") void loadTasks(providerId, true, showHidden);
     }, LIST_POLL_MS);
     return () => {
       clearInterval(timer);
       listSeq.current++;
       listAbort.current?.abort();
     };
-  }, [providerId, online, connection, loadTasks]);
+  }, [providerId, online, connection, loadTasks, showHidden]);
 
   const loadDetail = useCallback(async (provider: string, id: string, quiet: boolean) => {
     detailAbort.current?.abort();
@@ -163,13 +188,14 @@ export function TaskBoardPanel({ connection, close }: { connection: HubConnectio
   }, [tasks, filter, query]);
 
   const counts = useMemo(() => {
-    const result: Record<TaskFilter, number> = { all: tasks.length, doing: 0, todo: 0, review: 0, attention: 0, done: 0 };
+    const result: Record<TaskFilter, number> = { all: tasks.length, doing: 0, todo: 0, review: 0, attention: 0, done: 0, cancelled: 0 };
     for (const task of tasks) {
       if (task.status === "doing") result.doing++;
       else if (task.status === "todo") result.todo++;
       else if (task.status === "review") result.review++;
       else if (task.status === "blocked" || task.status === "failed") result.attention++;
       else if (task.status === "done") result.done++;
+      else if (task.status === "cancelled") result.cancelled++;
     }
     return result;
   }, [tasks]);
@@ -182,6 +208,7 @@ export function TaskBoardPanel({ connection, close }: { connection: HubConnectio
       case "review": return t("待验收");
       case "attention": return t("异常");
       case "done": return t("已完成");
+      case "cancelled": return t("已取消");
     }
   };
 
@@ -190,17 +217,93 @@ export function TaskBoardPanel({ connection, close }: { connection: HubConnectio
   const showSetupHint = !!catalog && providers.length === 0;
   const showUnreachable = !!selectedProvider && !selectedProvider.reachable && !loading && !data && !listError;
 
+  const closeCreate = () => {
+    if (createBusy) return;
+    setCreateOpen(false);
+    setCreateError("");
+    setCreateFiles([]);
+  };
+
+  const submitCreate = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!providerId || !online || createBusy) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const title = String(fields.get("title") ?? "").trim();
+    if (!title) { setCreateError(t("先写任务标题。")); return; }
+    const body = String(fields.get("body") ?? "");
+    const priority = String(fields.get("priority") ?? "P2") as "P0" | "P1" | "P2" | "P3";
+    const due = String(fields.get("due") ?? "").trim();
+    const estMinutes = Math.max(0, Math.round(Number(fields.get("estMinutes") || 0)));
+    const cycle = String(fields.get("cycle") ?? "once");
+    const cycleInterval = Math.max(0, Math.round(Number(fields.get("cycleInterval") || 0)));
+    if (controlAvailable && cycle === "interval" && cycleInterval < 1) { setCreateError(t("按间隔天数时需要填写大于 0 的间隔天数。")); return; }
+    const device = String(fields.get("device") ?? "").trim();
+    const project = String(fields.get("project") ?? "").trim();
+    const bot = String(fields.get("bot") ?? "").trim();
+    const tags = String(fields.get("tags") ?? "").split(/[,，]/).map(value => value.trim()).filter(Boolean);
+    for (const file of createFiles) {
+      if (file.size > taskAttachmentMaxBytes) { setCreateError(t("附件 {0} 超过单个 20MB 限制。", file.name)); return; }
+      if (file.size === 0) { setCreateError(t("附件 {0} 是空文件。", file.name)); return; }
+    }
+    setCreateBusy(true);
+    setCreateError("");
+    const requestId = `board-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 90_000);
+    try {
+      const created = await dispatchTask(connection, {
+        providerId, requestId, title, body, priority,
+        ...(due ? { due } : {}),
+        ...(device ? { device } : {}),
+        ...(project ? { project } : {}),
+        ...(bot ? { bot } : {}),
+      }, controller.signal);
+      const failed: string[] = [];
+      if (controlAvailable && (estMinutes > 0 || cycle !== "once" || cycleInterval > 0 || tags.length > 0)) {
+        try {
+          await sendProviderTaskAction(connection, providerId, created.taskId, {
+            type: "update",
+            patch: { estMinutes, cycle: cycle as "once" | "daily" | "weekly" | "monthly" | "interval", cycleInterval, tags },
+          }, controller.signal);
+        } catch { failed.push(t("扩展字段保存失败")); }
+      }
+      if (attachmentsAvailable) {
+        for (const file of createFiles) {
+          try {
+            const data = await fileToBase64(file);
+            await uploadProviderTaskAttachment(connection, providerId, created.taskId, { name: file.name || `attachment-${Date.now()}`, ...(file.type ? { mime: file.type } : {}), data }, controller.signal);
+          } catch { failed.push(file.name || t("附件")); }
+        }
+      }
+      setCreateOpen(false);
+      setCreateFiles([]);
+      setCreateNotice(failed.length
+        ? t("已创建任务 {0}，但部分附加操作失败：{1}", created.taskId, failed.join("、"))
+        : t("已创建任务 {0}", created.taskId));
+      void loadTasks(providerId, false, showHidden);
+    } catch (cause) {
+      setCreateError(controller.signal.aborted ? t("创建任务超时，请稍后重试。") : taskErrorText(cause, "action"));
+    } finally {
+      clearTimeout(timer);
+      setCreateBusy(false);
+    }
+  };
+
   return <CreationDialog title={t("外部任务")} close={close} closeLabel={t("关闭外部任务")} movable mobilePage showHost={false} className="task-board-dialog">
     <div className="task-board">
       {selected ? <>
         <div className="task-board-detail-head">
           <button type="button" className="task-board-back" onClick={() => setSelected(undefined)}><ChevronLeft size={16} aria-hidden="true"/>{t("返回任务列表")}</button>
-          <button type="button" className="icon-button" aria-label={t("刷新任务详情")} title={t("刷新任务详情")} disabled={detailLoading || !online} onClick={() => void loadDetail(selected.providerId, selected.id, false)}><RefreshCw size={16} className={detailLoading ? "spin" : undefined}/></button>
+          <span className="task-board-detail-actions">
+            {onOpenTask && actionsAvailable && <button type="button" className="task-board-open-conversation" onClick={() => onOpenTask({ providerId: selected.providerId, taskId: selected.id })}>{t("打开任务会话")}</button>}
+            <button type="button" className="icon-button" aria-label={t("刷新任务详情")} title={t("刷新任务详情")} disabled={detailLoading || !online} onClick={() => void loadDetail(selected.providerId, selected.id, false)}><RefreshCw size={16} className={detailLoading ? "spin" : undefined}/></button>
+          </span>
         </div>
         {detailError && <p className="task-board-error" role="alert"><AlertTriangle size={15} aria-hidden="true"/>{detailError}</p>}
         {!online && <p className="task-board-error" role="alert"><AlertTriangle size={15} aria-hidden="true"/>{t("当前离线，暂时无法读取外部任务。")}</p>}
         {detailLoading && !detail && <p className="task-board-loading" role="status"><LoaderCircle size={16} className="spin" aria-hidden="true"/>{t("正在读取任务详情…")}</p>}
-        {detail && <TaskDetail task={detail.task} events={detail.events} providerName={detail.providerName} locale={locale}/>}
+        {detail && <TaskDetail task={detail.task} events={detail.events} providerName={detail.providerName} locale={locale} attachmentsAvailable={attachmentsAvailable} controlAvailable={controlAvailable}/>}
         {!detailLoading && !detail && !detailError && !online && <div className="task-board-empty"><Inbox size={26} aria-hidden="true"/><strong>{t("无法打开任务详情")}</strong></div>}
       </> : <>
         <header className="task-board-intro">
@@ -210,10 +313,17 @@ export function TaskBoardPanel({ connection, close }: { connection: HubConnectio
           </div>
           <div className="task-board-tools">
             {providers.length > 1 && <select aria-label={t("选择任务源")} value={providerId ?? ""} onChange={event => setProviderId(event.target.value)}>{providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</select>}
-            <button type="button" className="icon-button" aria-label={t("刷新任务")} title={t("刷新任务")} disabled={loading || !providerId || !online} onClick={() => { if (providerId) void loadTasks(providerId, false); }}><RefreshCw size={16} className={loading ? "spin" : undefined}/></button>
+            <button type="button" className="task-board-create-open" disabled={!providerId || !online} onClick={() => { setCreateNotice(""); setCreateError(""); setCreateFiles([]); setCreateOpen(true); }}>
+              <Plus size={14} aria-hidden="true"/>{t("新建任务")}
+            </button>
+            <button type="button" className="task-board-hidden-toggle" aria-pressed={showHidden} onClick={() => setShowHidden(value => !value)}>
+              {showHidden ? t("收起隐藏") : t("显示隐藏")}{data?.stats.hidden ? ` ${data.stats.hidden}` : ""}
+            </button>
+            <button type="button" className="icon-button" aria-label={t("刷新任务")} title={t("刷新任务")} disabled={loading || !providerId || !online} onClick={() => { if (providerId) void loadTasks(providerId, false, showHidden); }}><RefreshCw size={16} className={loading ? "spin" : undefined}/></button>
           </div>
         </header>
         {activeError && <p className="task-board-error" role="alert"><AlertTriangle size={15} aria-hidden="true"/>{activeError}</p>}
+        {createNotice && <p className="task-board-notice" role="status">{createNotice}</p>}
         {showSetupHint && <div className="task-board-empty">
           <span className="task-board-empty-icon"><Inbox size={26} aria-hidden="true"/></span>
           <strong>{t("尚未配置任务源")}</strong>
@@ -252,6 +362,72 @@ export function TaskBoardPanel({ connection, close }: { connection: HubConnectio
           </div>}
         </>}
       </>}
+      {createOpen && <CreationDialog title={t("新建任务")} close={closeCreate} closeLabel={t("关闭新建任务")} showHost={false} className="task-board-create-dialog">
+        <form className="task-board-create-form" onSubmit={event => void submitCreate(event)}>
+          <label>{t("标题")}
+            <input name="title" required maxLength={200} disabled={createBusy}/>
+          </label>
+          <label>{t("任务说明")}
+            <textarea name="body" rows={3} maxLength={20_000} disabled={createBusy}/>
+          </label>
+          <div className="task-board-create-grid">
+            <label>{t("紧急度")}
+              <select name="priority" defaultValue="P2" disabled={createBusy}>{["P0", "P1", "P2", "P3"].map(value => <option key={value} value={value}>{value}</option>)}</select>
+            </label>
+            <label>{t("截止")}
+              <input name="due" type="date" disabled={createBusy}/>
+            </label>
+            {controlAvailable && <>
+              <label>{t("预估(分)")}
+                <input name="estMinutes" type="number" min={0} max={1_000_000} defaultValue={0} disabled={createBusy}/>
+              </label>
+              <label>{t("周期")}
+                <select name="cycle" defaultValue="once" disabled={createBusy}>{["once", "daily", "weekly", "monthly", "interval"].map(value => <option key={value} value={value}>{cycleLabel(value)}</option>)}</select>
+              </label>
+              <label>{t("间隔天数")}
+                <input name="cycleInterval" type="number" min={0} max={3650} defaultValue={0} disabled={createBusy}/>
+              </label>
+            </>}
+            <label>{t("设备")}
+              <input name="device" maxLength={120} list="task-board-create-devices" disabled={createBusy}/>
+            </label>
+            <datalist id="task-board-create-devices">{catalog?.devices.map(device => <option key={device.slug} value={device.slug}>{device.name}</option>)}</datalist>
+            <label>{t("项目")}
+              <input name="project" maxLength={120} list="task-board-create-projects" disabled={createBusy}/>
+            </label>
+            <datalist id="task-board-create-projects">{catalog?.projects.map(project => <option key={project.slug} value={project.slug}>{project.name}</option>)}</datalist>
+            <label>{t("执行 Bot")}
+              <input name="bot" maxLength={64} disabled={createBusy}/>
+            </label>
+            {controlAvailable && <label>{t("标签")}
+              <input name="tags" maxLength={2000} placeholder={t("用逗号分隔")} disabled={createBusy}/>
+            </label>}
+          </div>
+          {attachmentsAvailable && <div className="task-board-create-files">
+            <div className="task-board-create-files-head">
+              <label className="task-board-create-file-pick">
+                <Upload size={14} aria-hidden="true"/>{t("添加附件")}
+                <input type="file" multiple hidden disabled={createBusy} onChange={event => {
+                  const picked = Array.from(event.target.files || []);
+                  event.target.value = "";
+                  if (picked.length) setCreateFiles(current => [...current, ...picked].slice(0, 20));
+                }}/>
+              </label>
+              <small>{t("最多 20 个，单个最大 20MB")}</small>
+            </div>
+            {createFiles.length > 0 && <ul>{createFiles.map((file, index) => <li key={`${index}:${file.name}:${file.size}`}>
+              <span>{file.name || `${t("附件")} ${index + 1}`}</span>
+              <small>{file.size < 1024 ? `${file.size} B` : file.size < 1024 * 1024 ? `${(file.size / 1024).toFixed(1)} KB` : `${(file.size / 1024 / 1024).toFixed(1)} MB`}</small>
+              <button type="button" aria-label={t("移除附件：{0}", file.name || index + 1)} disabled={createBusy} onClick={() => setCreateFiles(current => current.filter((_, at) => at !== index))}><Trash2 size={14} aria-hidden="true"/></button>
+            </li>)}</ul>}
+          </div>}
+          {createError && <p className="task-board-error" role="alert"><AlertTriangle size={15} aria-hidden="true"/>{createError}</p>}
+          <div className="quick-actions">
+            <button type="button" disabled={createBusy} onClick={closeCreate}>{t("取消")}</button>
+            <button type="submit" className="primary" disabled={createBusy || !online}>{createBusy ? t("创建中…") : createFiles.length ? t("创建并上传附件") : t("创建任务")}</button>
+          </div>
+        </form>
+      </CreationDialog>}
     </div>
   </CreationDialog>;
 }
@@ -263,6 +439,7 @@ function TaskCard({ task, locale, onOpen }: { task: TaskProviderTask; locale: Re
       <span className={`task-board-status is-${task.status}`}>{statusLabel(task.status)}</span>
       <span className="task-board-id">{task.id}</span>
       <span className={`task-board-priority is-${task.priority.toLowerCase()}`}>{task.priority}</span>
+      {task.hidden && <span className="task-board-hidden-badge">{t("已隐藏")}</span>}
       {task.attempts > 1 && <span className="task-board-attempt">{t("第 {0} 次尝试", task.attempts)}</span>}
       <ChevronRight size={16} className="task-board-chevron" aria-hidden="true"/>
     </span>
@@ -282,7 +459,7 @@ function TaskCard({ task, locale, onOpen }: { task: TaskProviderTask; locale: Re
   </button>;
 }
 
-function TaskDetail({ task, events, providerName, locale }: { task: TaskProviderTaskDetail; events: TaskProviderEvent[]; providerName: string; locale: ReturnType<typeof useLocale> }) {
+function TaskDetail({ task, events, providerName, locale, attachmentsAvailable, controlAvailable }: { task: TaskProviderTaskDetail; events: TaskProviderEvent[]; providerName: string; locale: ReturnType<typeof useLocale>; attachmentsAvailable: boolean; controlAvailable: boolean }) {
   const facts: Array<[string, string]> = [];
   if (task.device) facts.push([t("设备"), task.device]);
   if (task.project) facts.push([t("项目"), task.project]);
@@ -292,6 +469,8 @@ function TaskDetail({ task, events, providerName, locale }: { task: TaskProvider
   if (task.finishedBy) facts.push([t("完成者"), task.finishedBy]);
   if (task.attempts > 0) facts.push([t("尝试次数"), String(task.attempts)]);
   if (task.dueAt) facts.push([t("截止时间"), timeText(task.dueAt, locale)]);
+  if (controlAvailable && task.estMinutes > 0) facts.push([t("预估(分)"), String(task.estMinutes)]);
+  if (controlAvailable && task.cycle && task.cycle !== "once") facts.push([t("周期"), task.cycleInterval > 0 ? `${task.cycle} · ${task.cycleInterval}` : task.cycle]);
   if (task.createdAt) facts.push([t("创建时间"), timeText(task.createdAt, locale)]);
   if (task.claimedAt) facts.push([t("领取时间"), timeText(task.claimedAt, locale)]);
   if (task.updatedAt) facts.push([t("更新时间"), timeText(task.updatedAt, locale)]);
@@ -304,6 +483,7 @@ function TaskDetail({ task, events, providerName, locale }: { task: TaskProvider
         <span className={`task-board-status is-${task.status}`}>{statusLabel(task.status)}</span>
         <span className={`task-board-priority is-${task.priority.toLowerCase()}`}>{task.priority}</span>
         <span className="task-board-id">{task.id}</span>
+        {task.hidden && <span className="task-board-hidden-badge">{t("已隐藏")}</span>}
       </div>
       <h3>{task.title}</h3>
       <p className="task-board-source">{t("来源：{0}", providerName)}{task.updatedAt ? ` · ${t("更新于 {0}", timeText(task.updatedAt, locale))}` : ""}</p>
@@ -327,6 +507,16 @@ function TaskDetail({ task, events, providerName, locale }: { task: TaskProvider
     {task.body && <section className="task-board-text-section">
       <h4>{t("任务说明")}</h4>
       <p className="task-board-body">{task.body}</p>
+    </section>}
+    {(attachmentsAvailable || task.attachments.length > 0) && <section className="task-board-text-section task-board-attachments">
+      <h4><Paperclip size={14} aria-hidden="true"/>{t("附件（{0}）", task.attachments.length)}</h4>
+      {task.attachments.length === 0
+        ? <p className="task-board-muted">{t("暂无附件")}</p>
+        : <ul>{task.attachments.map(attachment => <li key={attachment.id}>
+            <span>{attachment.name}</span>
+            <small>{[attachment.size > 0 ? `${(attachment.size / 1024).toFixed(attachment.size < 10240 ? 1 : 0)} KB` : "", attachment.createdBy].filter(Boolean).join(" · ")}</small>
+          </li>)}</ul>}
+      {attachmentsAvailable && <p className="task-board-muted">{t("在任务会话中可上传、下载和删除附件。")}</p>}
     </section>}
     {task.result && <section className="task-board-text-section">
       <h4>{t("结果")}</h4>

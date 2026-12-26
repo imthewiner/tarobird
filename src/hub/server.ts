@@ -42,7 +42,7 @@ import { customAgentDeleteInputSchema, customAgentProbeInputSchema, customAgentS
 import { engineSettingsUpdateSchema } from "../client-protocol/engine-settings.js";
 import { HubWidgetSettings } from "./widget-settings.js";
 import { HubTaskProviders } from "./task-providers.js";
-import { taskDispatchInputSchema, taskProviderActionRequestSchema, taskProviderSettingsUpdateSchema, taskProviderTaskRunQuerySchema, type TaskProviderTasksQuery } from "../client-protocol/task-providers.js";
+import { taskDispatchInputSchema, taskProviderActionRequestSchema, taskProviderAttachmentQuerySchema, taskProviderAttachmentUploadSchema, taskAttachmentRequestBytes, taskProviderSettingsUpdateSchema, taskProviderTaskRunQuerySchema, type TaskProviderTasksQuery } from "../client-protocol/task-providers.js";
 import { automaticBackupSummary, readBackupSettings, updateBackupSettings } from "./backup-settings.js";
 import { backupSettingsUpdateSchema } from "../client-protocol/backup-settings.js";
 import { HubSideSessions } from "./side-sessions.js";
@@ -2948,8 +2948,10 @@ export class HubServer {
       if (route === "/api/task-providers/tasks") {
         if (req.method !== "GET") throw new HubError("method_not_allowed", 405);
         await requireOwner();
-        const allowed = new Set(["providerId", "status", "q", "device", "project", "limit"]);
+        const allowed = new Set(["providerId", "status", "hidden", "q", "device", "project", "limit"]);
         if ([...url.searchParams.keys()].some(key => !allowed.has(key))) throw new HubError("invalid_query", 400);
+        const hiddenRaw = url.searchParams.get("hidden");
+        if (hiddenRaw !== null && hiddenRaw !== "" && hiddenRaw !== "visible" && hiddenRaw !== "all") throw new HubError("invalid_query", 400);
         const limitRaw = url.searchParams.get("limit");
         const limit = limitRaw === null || limitRaw === "" ? undefined : Number(limitRaw);
         if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 500)) throw new HubError("invalid_query", 400);
@@ -2957,6 +2959,7 @@ export class HubServer {
         await reply(200, await this.taskProviders.tasks({
           providerId: value("providerId"),
           status: value("status") as TaskProviderTasksQuery["status"],
+          hidden: value("hidden") as TaskProviderTasksQuery["hidden"],
           q: value("q"),
           device: value("device"),
           project: value("project"),
@@ -2995,6 +2998,29 @@ export class HubServer {
         const request = taskProviderActionRequestSchema.safeParse(await this.jsonBody(req, 128 * 1024));
         if (!request.success) throw new HubError("invalid_query", 400);
         await reply(200, await this.taskProviders.taskAction(request.data));
+        return;
+      }
+      if (route === "/api/task-providers/task/attachment") {
+        await requireOwner();
+        if (req.method === "POST") {
+          if (url.search) throw new HubError("invalid_query", 400);
+          const upload = taskProviderAttachmentUploadSchema.safeParse(await this.jsonBody(req, taskAttachmentRequestBytes));
+          if (!upload.success) throw new HubError("invalid_query", 400);
+          await reply(200, await this.taskProviders.taskAttachmentUpload(upload.data));
+          return;
+        }
+        if (req.method !== "GET" && req.method !== "DELETE") throw new HubError("method_not_allowed", 405);
+        const allowed = new Set(["providerId", "id", "attachmentId"]);
+        if ([...url.searchParams.keys()].some(key => !allowed.has(key))) throw new HubError("invalid_query", 400);
+        const providerId = url.searchParams.get("providerId") ?? undefined;
+        const query = taskProviderAttachmentQuerySchema.safeParse({
+          ...(providerId ? { providerId } : {}),
+          id: url.searchParams.get("id") ?? "",
+          attachmentId: url.searchParams.get("attachmentId") ?? "",
+        });
+        if (!query.success) throw new HubError("invalid_query", 400);
+        if (req.method === "GET") { await reply(200, await this.taskProviders.taskAttachmentDownload(query.data)); return; }
+        await reply(200, await this.taskProviders.taskAttachmentDelete(query.data));
         return;
       }
       if (route === "/api/task-providers/settings") {

@@ -4047,8 +4047,9 @@ Run focused tests before wider validation:
   `tests/runtime-state.test.ts`, `tests/usage-store.test.ts`.
 - Collaboration: `tests/bus-handler.test.ts`, `tests/bus.test.ts`,
   `tests/gateway-bus.test.ts` and `tests/host-cli-bot-messages.test.ts`.
-- Task providers (`@` device/project dispatch, the read-only external task
-  board, opt-in main-list task group and task conversation actions):
+- Task providers (`@` device/project dispatch, the external task board,
+  opt-in main-list task group, task conversation actions, editing, comments and
+  attachments):
   `tests/task-providers.test.ts`, `client/e2e/task-board.spec.ts`,
   `client/e2e/task-conversation.spec.ts`; see `docs/task-providers.md`.
 - Signed client asset bundles (Android and Electron desktop hot update):

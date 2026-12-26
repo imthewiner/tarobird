@@ -1,10 +1,11 @@
 import type { HubConnection } from "./connection.js";
 import {
-  taskDispatchResultSchema, taskProviderActionSchema, taskProviderCatalogSchema, taskProviderTaskDetailResponseSchema,
-  taskProviderTaskRunResponseSchema, taskProviderTasksSchema, taskTitleMaxLength,
-  type TaskDispatchInput, type TaskDispatchResult, type TaskProviderAction, type TaskProviderCatalog,
-  type TaskProviderTaskDetailResponse, type TaskProviderTaskRunResponse,
-  type TaskProviderTasks, type TaskProviderTasksQuery, type TaskTarget,
+  taskDispatchResultSchema, taskProviderActionSchema, taskProviderAttachmentDeleteResultSchema,
+  taskProviderAttachmentDownloadSchema, taskProviderAttachmentUploadResultSchema, taskProviderCatalogSchema,
+  taskProviderTaskDetailResponseSchema, taskProviderTaskRunResponseSchema, taskProviderTasksSchema, taskTitleMaxLength,
+  type TaskDispatchInput, type TaskDispatchResult, type TaskProviderAction, type TaskProviderAttachmentDownload,
+  type TaskProviderAttachmentUploadResult, type TaskProviderCatalog, type TaskProviderTaskDetailResponse,
+  type TaskProviderTaskRunResponse, type TaskProviderTasks, type TaskProviderTasksQuery, type TaskTarget,
 } from "../../src/client-protocol/task-providers.js";
 
 /** Target lists are cheap to keep and expensive to refetch (a board with a few
@@ -50,6 +51,46 @@ export async function sendProviderTaskAction(connection: HubConnection, provider
     signal,
     body: JSON.stringify({ ...(providerId ? { providerId } : {}), id, action: parsed }),
   }));
+}
+
+export async function uploadProviderTaskAttachment(connection: HubConnection, providerId: string | undefined, id: string, input: { name: string; mime?: string; data: string }, signal: AbortSignal): Promise<TaskProviderAttachmentUploadResult> {
+  return taskProviderAttachmentUploadResultSchema.parse(await connection.http("/api/task-providers/task/attachment", {
+    method: "POST",
+    signal,
+    body: JSON.stringify({ ...(providerId ? { providerId } : {}), id, name: input.name, ...(input.mime ? { mime: input.mime } : {}), data: input.data }),
+  }));
+}
+
+export async function downloadProviderTaskAttachment(connection: HubConnection, providerId: string | undefined, id: string, attachmentId: string, signal: AbortSignal): Promise<TaskProviderAttachmentDownload> {
+  const params = new URLSearchParams({ id, attachmentId });
+  if (providerId) params.set("providerId", providerId);
+  return taskProviderAttachmentDownloadSchema.parse(await connection.http(`/api/task-providers/task/attachment?${params.toString()}`, { signal }));
+}
+
+export async function deleteProviderTaskAttachment(connection: HubConnection, providerId: string | undefined, id: string, attachmentId: string, signal: AbortSignal): Promise<void> {
+  const params = new URLSearchParams({ id, attachmentId });
+  if (providerId) params.set("providerId", providerId);
+  taskProviderAttachmentDeleteResultSchema.parse(await connection.http(`/api/task-providers/task/attachment?${params.toString()}`, { method: "DELETE", signal }));
+}
+
+export function fileToBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("read_file_failed"));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function base64ToBlob(data: string, mime = "application/octet-stream"): Blob {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return new Blob([bytes], { type: mime || "application/octet-stream" });
 }
 
 export const taskTargetLabel = (target: TaskTarget) => {

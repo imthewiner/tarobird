@@ -1,26 +1,77 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, ArrowLeft, Bot, ChevronRight, CircleStop, Clock3, ExternalLink, Folder, ListTodo,
-  LoaderCircle, Monitor, Play, RefreshCw, RotateCcw, Send,
+  AlertTriangle, ArrowLeft, Bot, ChevronRight, CircleStop, Clock3, Download, ExternalLink, Eye, FileText, Folder,
+  Image as ImageIcon, ListTodo, LoaderCircle, MessageSquare, Monitor, Paperclip, Pencil, Play, RefreshCw, RotateCcw,
+  Send, Trash2, Upload,
 } from "lucide-react";
+import { taskAttachmentMaxBytes } from "../../src/client-protocol/task-providers.js";
 import type {
-  TaskProviderAction, TaskProviderFormAnswer, TaskProviderQuestionField,
-  TaskProviderRunDetail, TaskProviderTaskDetail, TaskProviderTaskDetailResponse, TaskProviderTaskRunResponse,
-  TaskProviderTranscriptPart,
+  TaskProviderAction, TaskProviderAttachment, TaskProviderFormAnswer, TaskProviderQuestionField,
+  TaskProviderRunDetail, TaskProviderTaskDetail, TaskProviderTaskDetailResponse, TaskProviderTaskPatch,
+  TaskProviderTaskRunResponse, TaskProviderTranscriptPart,
 } from "../../src/client-protocol/task-providers.js";
 import type { HubConnection } from "./connection.js";
 import { CreationDialog } from "./CreationDialog.js";
 import { t, useLocale } from "./i18n.js";
 import { MarkdownText } from "./MarkdownText.js";
 import { runStatusLabel, statusLabel, taskErrorText, taskTimeText, durationText, eventActionLabel } from "./task-board-common.js";
-import { loadProviderTaskDetail, loadProviderTaskRun, sendProviderTaskAction } from "./task-providers.js";
+import {
+  base64ToBlob, deleteProviderTaskAttachment, downloadProviderTaskAttachment, fileToBase64, loadProviderTaskDetail,
+  loadProviderTaskRun, sendProviderTaskAction, uploadProviderTaskAttachment,
+} from "./task-providers.js";
 import "./external-task.css";
 
 const RUN_POLL_MS = 3_000;
 const IDLE_POLL_MS = 15_000;
 const ACTION_TIMEOUT_MS = 20_000;
+const ATTACHMENT_TIMEOUT_MS = 90_000;
 
 type ConfirmKind = "review-reopen" | "stop-cancel" | "cancel-task";
+
+function formatBytes(value: number): string {
+  if (!value) return "";
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(value < 10240 ? 1 : 0)} KB`;
+  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function attachmentIsImage(attachment: TaskProviderAttachment): boolean {
+  return /^image\/(png|jpeg|gif|webp|bmp)$/i.test(attachment.mime || "");
+}
+
+function attachmentFileName(file: File, pasted: boolean, index: number, total: number): string {
+  let name = (file.name || "").trim();
+  const mime = (file.type || "").toLowerCase();
+  const ext = ({ "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp" } as Record<string, string>)[mime] || "";
+  if (pasted && (!name || /^(image|blob)(\.\w+)?$/i.test(name))) {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    name = `screenshot-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+      + (total > 1 ? `-${index}` : "") + (ext || ".png");
+  }
+  return name || `file-${Date.now()}${ext}`;
+}
+
+function clipboardFiles(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const files: File[] = [];
+  for (const item of Array.from(data.items || [])) {
+    if (item.kind === "file") { const file = item.getAsFile(); if (file) files.push(file); }
+  }
+  if (!files.length) for (const file of Array.from(data.files || [])) if (file) files.push(file);
+  return files;
+}
+
+function cycleLabel(value: string): string {
+  switch (value) {
+    case "daily": return t("每天");
+    case "weekly": return t("每周");
+    case "monthly": return t("每月");
+    case "interval": return t("按间隔天数");
+    case "once": return t("单次");
+    default: return value;
+  }
+}
 
 type QuestionData = {
   id: string;
@@ -42,11 +93,13 @@ type PermissionData = {
 /** Session-style view for one external task-provider task. It never writes to
  * native conversations, never exposes provider tokens and never calls the
  * native message.send path. All writes go through the Host action proxy. */
-export function ExternalTaskConversation({ connection, providerId, taskId, actionsAvailable, online, readOnly, visible = true, phone = false, onBack, onChanged, onOpenBoard }: {
+export function ExternalTaskConversation({ connection, providerId, taskId, actionsAvailable, attachmentsAvailable = false, controlAvailable = false, online, readOnly, visible = true, phone = false, onBack, onChanged, onOpenBoard }: {
   connection: HubConnection;
   providerId: string;
   taskId: string;
   actionsAvailable: boolean;
+  attachmentsAvailable?: boolean;
+  controlAvailable?: boolean;
   online: boolean;
   readOnly: boolean;
   visible?: boolean;
@@ -65,14 +118,25 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
   const [busy, setBusy] = useState<string>();
   const [composerText, setComposerText] = useState("");
   const [claimBot, setClaimBot] = useState("");
+  const [commentText, setCommentText] = useState("");
   const [confirm, setConfirm] = useState<ConfirmKind>();
+  const [uploading, setUploading] = useState<string>();
+  const [attachmentBusyId, setAttachmentBusyId] = useState<string>();
+  const [confirmAttachment, setConfirmAttachment] = useState<{ id: string; name: string }>();
+  const [preview, setPreview] = useState<{ name: string; url: string }>();
+  const [dragActive, setDragActive] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const busyRef = useRef(false);
+  const uploadingRef = useRef(false);
   const detailRef = useRef<TaskProviderTaskDetailResponse | undefined>(undefined);
   const loadSeq = useRef(0);
   const loadAbort = useRef<AbortController | undefined>(undefined);
   const actionSeq = useRef(0);
   const actionAbort = useRef<AbortController | undefined>(undefined);
+  const attachmentSeq = useRef(0);
+  const attachmentAbort = useRef<AbortController | undefined>(undefined);
+  const previewRef = useRef<{ name: string; url: string } | undefined>(undefined);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
 
@@ -123,8 +187,12 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
     actionSeq.current++;
     actionAbort.current?.abort();
     actionAbort.current = undefined;
+    attachmentSeq.current++;
+    attachmentAbort.current?.abort();
+    attachmentAbort.current = undefined;
     detailRef.current = undefined;
     busyRef.current = false;
+    uploadingRef.current = false;
     setDetail(undefined);
     setRunResponse(undefined);
     setLoading(false);
@@ -134,7 +202,14 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
     setBusy(undefined);
     setComposerText("");
     setClaimBot("");
+    setCommentText("");
     setConfirm(undefined);
+    setUploading(undefined);
+    setAttachmentBusyId(undefined);
+    setConfirmAttachment(undefined);
+    if (previewRef.current) { URL.revokeObjectURL(previewRef.current.url); previewRef.current = undefined; }
+    setPreview(undefined);
+    setDragActive(false);
     followRef.current = true;
     setAtBottom(true);
     return () => {
@@ -142,6 +217,9 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
       loadAbort.current?.abort();
       actionSeq.current++;
       actionAbort.current?.abort();
+      attachmentSeq.current++;
+      attachmentAbort.current?.abort();
+      if (previewRef.current) { URL.revokeObjectURL(previewRef.current.url); previewRef.current = undefined; }
     };
   }, [connection, providerId, taskId, actionsAvailable]);
 
@@ -159,10 +237,10 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
     if (!detail || !online || !visible) return;
     const interval = status === "doing" ? RUN_POLL_MS : IDLE_POLL_MS;
     const timer = setInterval(() => {
-      if (!document.hidden && connection.state.status === "online") void loadAll(true);
+      if (!uploadingRef.current && !document.hidden && connection.state.status === "online") void loadAll(true);
     }, interval);
     const checkVisibility = () => {
-      if (!document.hidden && connection.state.status === "online") void loadAll(true);
+      if (!uploadingRef.current && !document.hidden && connection.state.status === "online") void loadAll(true);
     };
     document.addEventListener("visibilitychange", checkVisibility);
     return () => {
@@ -181,7 +259,7 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
     if (node) node.scrollTop = node.scrollHeight;
   }, [scrollSignature, detail?.task.updatedAt]);
 
-  const performActions = useCallback(async (key: string, actions: TaskProviderAction[], options: { clearComposer?: boolean; clearBot?: boolean } = {}) => {
+  const performActions = useCallback(async (key: string, actions: TaskProviderAction[], options: { clearComposer?: boolean; clearBot?: boolean; clearComment?: boolean } = {}) => {
     if (!actionsAvailable || !online || readOnly || !actions.length || busyRef.current) return;
     const current = ++actionSeq.current;
     actionAbort.current?.abort();
@@ -203,6 +281,7 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
       if (current !== actionSeq.current) return;
       if (options.clearComposer) setComposerText("");
       if (options.clearBot) setClaimBot("");
+      if (options.clearComment) setCommentText("");
       setConfirm(undefined);
       onChanged?.();
       void loadAll(true);
@@ -219,8 +298,123 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
     }
   }, [actionsAvailable, connection, loadAll, onChanged, online, providerId, readOnly, taskId]);
 
-  const runAction = (key: string, action: TaskProviderAction, options?: { clearComposer?: boolean; clearBot?: boolean }) =>
+  const runAction = (key: string, action: TaskProviderAction, options?: { clearComposer?: boolean; clearBot?: boolean; clearComment?: boolean }) =>
     void performActions(key, [action], options);
+
+  const uploadFiles = useCallback(async (source: File[] | FileList, pasted = false) => {
+    if (!attachmentsAvailable || !actionsAvailable || !online || readOnly || uploadingRef.current) return;
+    const files = Array.from(source);
+    if (!files.length) return;
+    const current = ++attachmentSeq.current;
+    attachmentAbort.current?.abort();
+    const controller = new AbortController();
+    attachmentAbort.current = controller;
+    uploadingRef.current = true;
+    setUploading(t("正在上传附件…"));
+    setActionError("");
+    const uploaded: TaskProviderAttachment[] = [];
+    const failed: string[] = [];
+    const timer = setTimeout(() => controller.abort(), ATTACHMENT_TIMEOUT_MS);
+    try {
+      for (let index = 0; index < files.length; index += 1) {
+        const file = files[index]!;
+        const name = attachmentFileName(file, pasted, index + 1, files.length);
+        if (file.size > taskAttachmentMaxBytes) { failed.push(`${name}（${t("单个附件最大 20MB")}）`); continue; }
+        if (file.size === 0) { failed.push(`${name}（${t("文件为空")}）`); continue; }
+        setUploading(t("正在上传附件 {0}/{1}…", index + 1, files.length));
+        try {
+          const data = await fileToBase64(file);
+          if (current !== attachmentSeq.current) return;
+          const result = await uploadProviderTaskAttachment(connection, providerId, taskId, { name, ...(file.type ? { mime: file.type } : {}), data }, controller.signal);
+          if (current !== attachmentSeq.current) return;
+          uploaded.push(result.attachment);
+          const existing = detailRef.current;
+          if (existing && existing.task.id === taskId) {
+            const next = { ...existing, task: { ...existing.task, attachments: [...existing.task.attachments, result.attachment] } };
+            detailRef.current = next;
+            setDetail(next);
+          }
+        } catch (cause) {
+          if (current !== attachmentSeq.current) return;
+          failed.push(`${name}（${taskErrorText(cause, "attachment")}）`);
+        }
+      }
+      if (current !== attachmentSeq.current) return;
+      if (failed.length) setActionError(t("附件上传失败：{0}", failed.join("；")));
+      if (uploaded.length) { onChanged?.(); void loadAll(true); }
+    } finally {
+      clearTimeout(timer);
+      if (current === attachmentSeq.current) {
+        uploadingRef.current = false;
+        setUploading(undefined);
+      }
+    }
+  }, [actionsAvailable, attachmentsAvailable, connection, loadAll, onChanged, online, providerId, readOnly, taskId]);
+
+  const viewAttachment = async (attachment: TaskProviderAttachment, download: boolean) => {
+    if (!attachmentsAvailable || !online || attachmentBusyId || uploading) return;
+    const current = ++attachmentSeq.current;
+    attachmentAbort.current?.abort();
+    const controller = new AbortController();
+    attachmentAbort.current = controller;
+    setAttachmentBusyId(attachment.id);
+    setActionError("");
+    const timer = setTimeout(() => controller.abort(), ATTACHMENT_TIMEOUT_MS);
+    try {
+      const result = await downloadProviderTaskAttachment(connection, providerId, taskId, attachment.id, controller.signal);
+      if (current !== attachmentSeq.current) return;
+      const blob = base64ToBlob(result.data, result.mime || attachment.mime);
+      const url = URL.createObjectURL(blob);
+      if (!download && attachmentIsImage(attachment)) {
+        if (previewRef.current) URL.revokeObjectURL(previewRef.current.url);
+        const next = { name: attachment.name, url };
+        previewRef.current = next;
+        setPreview(next);
+      } else {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = attachment.name || result.name || "attachment";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      }
+    } catch (cause) {
+      if (current === attachmentSeq.current && !controller.signal.aborted) setActionError(t("无法读取附件：{0}", taskErrorText(cause, "attachment")));
+    } finally {
+      clearTimeout(timer);
+      if (current === attachmentSeq.current) setAttachmentBusyId(undefined);
+    }
+  };
+
+  const removeAttachment = async (attachment: { id: string; name: string }) => {
+    if (!attachmentsAvailable || !actionsAvailable || !online || readOnly || attachmentBusyId || uploading) return;
+    const current = ++attachmentSeq.current;
+    attachmentAbort.current?.abort();
+    const controller = new AbortController();
+    attachmentAbort.current = controller;
+    setAttachmentBusyId(attachment.id);
+    setActionError("");
+    const timer = setTimeout(() => controller.abort(), ATTACHMENT_TIMEOUT_MS);
+    try {
+      await deleteProviderTaskAttachment(connection, providerId, taskId, attachment.id, controller.signal);
+      if (current !== attachmentSeq.current) return;
+      const existing = detailRef.current;
+      if (existing && existing.task.id === taskId) {
+        const next = { ...existing, task: { ...existing.task, attachments: existing.task.attachments.filter(item => item.id !== attachment.id) } };
+        detailRef.current = next;
+        setDetail(next);
+      }
+      setConfirmAttachment(undefined);
+      onChanged?.();
+      void loadAll(true);
+    } catch (cause) {
+      if (current === attachmentSeq.current && !controller.signal.aborted) setActionError(t("无法删除附件：{0}", taskErrorText(cause, "attachment")));
+    } finally {
+      clearTimeout(timer);
+      if (current === attachmentSeq.current) setAttachmentBusyId(undefined);
+    }
+  };
 
   const submitPrompt = () => {
     const text = composerText.trim();
@@ -235,8 +429,54 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
     ], { clearComposer: true });
   };
 
+  const submitComment = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const text = commentText.trim();
+    if (!text) { setActionError(t("先写评论内容。")); return; }
+    void performActions("comment", [{ type: "comment", text }], { clearComment: true });
+  };
+
+  const submitEdit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!controlAvailable || !actionsAvailable || !online || readOnly || busyRef.current) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const title = String(data.get("title") ?? "").trim();
+    if (!title) { setActionError(t("先写任务标题。")); return; }
+    const cycle = String(data.get("cycle") ?? "once") as TaskProviderTaskPatch["cycle"];
+    const cycleInterval = Math.max(0, Math.round(Number(data.get("cycleInterval") || 0)));
+    const estMinutes = Math.max(0, Math.round(Number(data.get("estMinutes") || 0)));
+    if (cycle === "interval" && cycleInterval < 1) { setActionError(t("按间隔天数时需要填写大于 0 的间隔天数。")); return; }
+    const priority = String(data.get("priority") ?? "P2") as TaskProviderTaskPatch["priority"];
+    const tags = String(data.get("tags") ?? "").split(/[,，]/).map(value => value.trim()).filter(Boolean);
+    const patch: TaskProviderTaskPatch = {
+      title,
+      body: String(data.get("body") ?? ""),
+      priority,
+      due: String(data.get("due") ?? "").trim(),
+      estMinutes,
+      cycle,
+      cycleInterval,
+      device: String(data.get("device") ?? "").trim(),
+      project: String(data.get("project") ?? "").trim(),
+      bot: String(data.get("bot") ?? "").trim(),
+      tags,
+    };
+    void performActions("edit", [{ type: "update", patch }]);
+  };
+
+  const handlePaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    if (!attachmentsAvailable || !actionsAvailable || !online || readOnly || uploading) return;
+    const files = clipboardFiles(event.clipboardData);
+    if (!files.length) return;
+    event.preventDefault();
+    void uploadFiles(files, true);
+  };
+
   const interactiveCards = actionsAvailable && online && !readOnly && status === "doing" && !busy;
   const actionDisabled = !actionsAvailable || !online || readOnly || !!busy;
+  const attachmentDisabled = actionDisabled || !!uploading;
+  const canUpload = attachmentsAvailable && actionsAvailable && online && !readOnly;
   const note = composerText.trim();
   const confirmAction = (): { action: TaskProviderAction; clearComposer?: boolean } => {
     if (confirm === "review-reopen") return { action: { type: "transition", action: "reopen", ...(note ? { note } : {}) }, clearComposer: true };
@@ -254,7 +494,7 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
   const events = useMemo(() => (detail?.events ?? []).slice().reverse(), [detail?.events]);
   const headerTitle = task?.title || taskId;
 
-  return <div className={`external-task-conversation${phone ? " is-phone" : ""}`} data-status={status} data-provider-id={providerId} data-task-id={taskId}>
+  return <div className={`external-task-conversation${phone ? " is-phone" : ""}`} data-status={status} data-provider-id={providerId} data-task-id={taskId} onPaste={handlePaste}>
     <header className="etc-header">
       <button type="button" className="etc-back" aria-label={t("返回会话列表")} onClick={onBack}>
         <ArrowLeft size={17} aria-hidden="true"/>{!phone && <span>{t("返回")}</span>}
@@ -268,6 +508,7 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
         <h1 title={headerTitle}>{headerTitle}</h1>
         <div className="etc-facts">
           <span className={`etc-status is-${status}`} data-status={status}><i aria-hidden="true"/>{statusLabel(status)}</span>
+          {task?.hidden && <span className="etc-hidden-badge">{t("已隐藏")}</span>}
           {task && <span className={`task-board-priority is-${task.priority.toLowerCase()}`}>{task.priority}</span>}
           {task?.device && <span><Monitor size={12} aria-hidden="true"/>{task.device}</span>}
           {task?.project && <span><Folder size={12} aria-hidden="true"/>{task.project}</span>}
@@ -299,6 +540,63 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
             <summary>{t("运行结果")}</summary>
             <p className="etc-brief-text">{resultText}</p>
           </details>}
+        </section>}
+
+        {(attachmentsAvailable || task.attachments.length > 0) && <section className={`etc-attachments${dragActive ? " is-dragging" : ""}`} aria-label={t("附件")}
+          onDragOver={event => {
+            if (!canUpload || uploading || !Array.from(event.dataTransfer.types || []).includes("Files")) return;
+            event.preventDefault();
+            setDragActive(true);
+          }}
+          onDragLeave={event => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragActive(false);
+          }}
+          onDrop={event => {
+            const files = Array.from(event.dataTransfer.files || []);
+            if (!files.length || !canUpload || uploading) return;
+            event.preventDefault();
+            setDragActive(false);
+            void uploadFiles(files);
+          }}>
+          <div className="etc-attachments-head">
+            <span className="etc-attachments-title"><Paperclip size={13} aria-hidden="true"/>{t("附件（{0}）", task.attachments.length)}</span>
+            {uploading && <span className="etc-uploading" role="status"><LoaderCircle size={13} className="spin" aria-hidden="true"/>{uploading}</span>}
+            {canUpload && <>
+              <button type="button" className="etc-button etc-upload-button" disabled={attachmentDisabled} onClick={() => fileInputRef.current?.click()}>
+                <Upload size={13} aria-hidden="true"/>{t("上传附件")}
+              </button>
+              <input ref={fileInputRef} type="file" multiple hidden onChange={event => {
+                const files = Array.from(event.target.files || []);
+                event.target.value = "";
+                if (files.length) void uploadFiles(files);
+              }}/>
+            </>}
+          </div>
+          {canUpload && <p className="etc-attachments-hint">{t("可上传文件、粘贴截图或拖拽文件到此处，单个最大 20MB。")}</p>}
+          {task.attachments.length === 0
+            ? <p className="etc-muted">{t("暂无附件")}</p>
+            : <ul className="etc-attachment-list">{task.attachments.map(attachment => {
+                const busyAttachment = attachmentBusyId === attachment.id;
+                return <li key={attachment.id} className="etc-attachment-item" data-attachment-id={attachment.id}>
+                  <button type="button" className="etc-attachment-preview" aria-label={t("查看附件：{0}", attachment.name)} disabled={busyAttachment || !!uploading}
+                    onClick={() => void viewAttachment(attachment, false)}>
+                    {attachmentIsImage(attachment) ? <ImageIcon size={18} aria-hidden="true"/> : <FileText size={18} aria-hidden="true"/>}
+                  </button>
+                  <div className="etc-attachment-info">
+                    <button type="button" className="etc-attachment-name" disabled={busyAttachment || !!uploading} onClick={() => void viewAttachment(attachment, false)}>{attachment.name}</button>
+                    <span className="etc-attachment-meta">{[formatBytes(attachment.size), attachment.createdBy].filter(Boolean).join(" · ")}</span>
+                  </div>
+                  {busyAttachment
+                    ? <LoaderCircle size={15} className="spin etc-attachment-loading" aria-hidden="true"/>
+                    : <button type="button" className="etc-icon-button etc-attachment-action" aria-label={t("下载附件：{0}", attachment.name)} title={t("下载附件")} disabled={!!uploading} onClick={() => void viewAttachment(attachment, true)}>
+                        <Download size={15} aria-hidden="true"/>
+                      </button>}
+                  {canUpload && <button type="button" className="etc-icon-button etc-attachment-action is-danger" aria-label={t("删除附件：{0}", attachment.name)} title={t("删除附件")} disabled={attachmentDisabled}
+                    onClick={() => setConfirmAttachment({ id: attachment.id, name: attachment.name })}>
+                    <Trash2 size={15} aria-hidden="true"/>
+                  </button>}
+                </li>;
+              })}</ul>}
         </section>}
 
         <div ref={scrollRef} className="etc-transcript-scroll" tabIndex={0} aria-label={t("任务会话记录")}
@@ -352,12 +650,15 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
 
         {actionsAvailable && <footer className={`etc-composer is-${status}`} aria-label={t("任务操作")}>
           {status === "review" && <>
-            <p className="etc-composer-hint">{t("待验收：写下答复会继续同一会话，也可以直接验收通过或打回。")}</p>
+            <p className="etc-composer-hint">{t("待验收：写下答复会继续同一会话，也可以直接验收通过或打回；可上传附件后只提交附件。")}</p>
             <textarea value={composerText} onChange={event => { setComposerText(event.target.value); if (actionError) setActionError(""); }} rows={3} maxLength={20_000} disabled={actionDisabled}
               aria-label={t("验收答复或备注")} placeholder={t("例如：选 B；或说明验收意见")}/>
             <div className="etc-composer-actions">
               <button type="button" className="etc-button is-primary" disabled={actionDisabled || busy === "answer"}
-                onClick={() => { if (!note) { setActionError(t("先写答复再提交。")); return; } runAction("answer", { type: "answer", text: note }, { clearComposer: true }); }}>
+                onClick={() => {
+                  if (!note && task.attachments.length === 0) { setActionError(t("先写答复或上传附件。")); return; }
+                  runAction("answer", { type: "answer", text: note }, { clearComposer: true });
+                }}>
                 {busy === "answer" ? <><LoaderCircle size={14} className="spin" aria-hidden="true"/>{t("提交中…")}</> : <><Send size={14} aria-hidden="true"/>{t("提交并继续")}</>}
               </button>
               <button type="button" className="etc-button is-ok" disabled={actionDisabled || busy === "done"}
@@ -365,6 +666,9 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
                 {busy === "done" ? <><LoaderCircle size={14} className="spin" aria-hidden="true"/>{t("处理中…")}</> : t("验收通过")}
               </button>
               <button type="button" className="etc-button" disabled={actionDisabled} onClick={() => setConfirm("review-reopen")}>{t("打回")}</button>
+              <button type="button" className="etc-button" disabled={actionDisabled || busy === "hidden"} onClick={() => runAction("hidden", { type: "update", patch: { hidden: !task.hidden } })}>
+                {task.hidden ? t("恢复显示") : t("隐藏任务")}
+              </button>
               <button type="button" className="etc-button is-danger" disabled={actionDisabled} onClick={() => setConfirm("cancel-task")}>{t("取消任务")}</button>
             </div>
           </>}
@@ -388,6 +692,13 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
                 <CircleStop size={14} aria-hidden="true"/>{t("停止并取消")}
               </button>
             </div>
+            <div className="etc-composer-actions etc-transition-actions">
+              <button type="button" className="etc-button is-ok" disabled={actionDisabled || busy === "done"} onClick={() => runAction("done", { type: "transition", action: "done" })}>{t("标记完成")}</button>
+              <button type="button" className="etc-button" disabled={actionDisabled || busy === "review"} onClick={() => runAction("review", { type: "transition", action: "review" })}>{t("转待验收")}</button>
+              <button type="button" className="etc-button" disabled={actionDisabled || busy === "failed"} onClick={() => runAction("failed", { type: "transition", action: "failed" })}>{t("标记失败")}</button>
+              <button type="button" className="etc-button" disabled={actionDisabled || busy === "blocked"} onClick={() => runAction("blocked", { type: "transition", action: "blocked" })}>{t("标记阻塞")}</button>
+              <button type="button" className="etc-button" disabled={actionDisabled || busy === "release"} onClick={() => runAction("release", { type: "transition", action: "release" })}>{t("释放任务")}</button>
+            </div>
           </>}
 
           {status === "todo" && <>
@@ -401,6 +712,9 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
               </button>
             </div>
             <div className="etc-composer-actions">
+              <button type="button" className="etc-button" disabled={actionDisabled || busy === "hidden"} onClick={() => runAction("hidden", { type: "update", patch: { hidden: !task.hidden } })}>
+                {task.hidden ? t("恢复显示") : t("隐藏任务")}
+              </button>
               <button type="button" className="etc-button is-danger" disabled={actionDisabled} onClick={() => setConfirm("cancel-task")}>{t("取消任务")}</button>
             </div>
           </>}
@@ -410,6 +724,9 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
             <div className="etc-composer-actions">
               <button type="button" className="etc-button is-primary" disabled={actionDisabled || busy === "reopen"} onClick={() => runAction("reopen", { type: "transition", action: "reopen" })}>
                 {busy === "reopen" ? <><LoaderCircle size={14} className="spin" aria-hidden="true"/>{t("重开中…")}</> : <><RotateCcw size={14} aria-hidden="true"/>{t("重开")}</>}
+              </button>
+              <button type="button" className="etc-button" disabled={actionDisabled || busy === "hidden"} onClick={() => runAction("hidden", { type: "update", patch: { hidden: !task.hidden } })}>
+                {task.hidden ? t("恢复显示") : t("隐藏任务")}
               </button>
               {["failed", "blocked"].includes(status) && <button type="button" className="etc-button is-danger" disabled={actionDisabled} onClick={() => setConfirm("cancel-task")}>{t("取消任务")}</button>}
             </div>
@@ -423,6 +740,71 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
             {event.detail && <p>{event.detail}</p>}
           </li>)}</ol> : <p className="etc-muted">{t("暂无动态")}</p>}
         </details>
+
+        {actionsAvailable && <details className="etc-comment-panel">
+          <summary><MessageSquare size={13} aria-hidden="true"/>{t("评论任务")}</summary>
+          <form className="etc-prompt-row" onSubmit={submitComment}>
+            <textarea value={commentText} onChange={event => { setCommentText(event.target.value); if (actionError) setActionError(""); }} rows={2} maxLength={20_000} disabled={actionDisabled}
+              aria-label={t("评论内容")} placeholder={t("写一条进展或评论")}/>
+            <button type="submit" className="etc-button is-primary" disabled={actionDisabled || busy === "comment"}>
+              {busy === "comment" ? <><LoaderCircle size={14} className="spin" aria-hidden="true"/>{t("发送中…")}</> : <><Send size={14} aria-hidden="true"/>{t("发表评论")}</>}
+            </button>
+          </form>
+        </details>}
+
+        {controlAvailable && actionsAvailable && <details className="etc-edit-panel">
+          <summary><Pencil size={13} aria-hidden="true"/>{t("编辑任务")}</summary>
+          <form className="etc-edit-form" key={task.id} onSubmit={submitEdit}>
+            <label className="etc-edit-wide">{t("标题")}
+              <input name="title" defaultValue={task.title} maxLength={200} required disabled={actionDisabled}/>
+            </label>
+            <div className="etc-edit-grid">
+              <label>{t("紧急度")}
+                <select name="priority" defaultValue={task.priority} disabled={actionDisabled}>
+                  {["P0", "P1", "P2", "P3"].map(value => <option key={value} value={value}>{value}</option>)}
+                </select>
+              </label>
+              <label>{t("截止")}
+                <input name="due" type="date" defaultValue={(task.dueAt || "").slice(0, 10)} disabled={actionDisabled}/>
+              </label>
+              <label>{t("预估(分)")}
+                <input name="estMinutes" type="number" min={0} max={1_000_000} defaultValue={task.estMinutes} disabled={actionDisabled}/>
+              </label>
+              <label>{t("周期")}
+                <select name="cycle" defaultValue={task.cycle} disabled={actionDisabled}>
+                  {["once", "daily", "weekly", "monthly", "interval"].map(value => <option key={value} value={value}>{cycleLabel(value)}</option>)}
+                </select>
+              </label>
+              <label>{t("间隔天数")}
+                <input name="cycleInterval" type="number" min={0} max={3650} defaultValue={task.cycleInterval} disabled={actionDisabled}/>
+              </label>
+              <label>{t("设备")}
+                <input name="device" defaultValue={task.device} maxLength={120} disabled={actionDisabled}/>
+              </label>
+              <label>{t("项目")}
+                <input name="project" defaultValue={task.project} maxLength={120} disabled={actionDisabled}/>
+              </label>
+              <label>{t("执行 Bot")}
+                <input name="bot" defaultValue={task.bot} maxLength={64} disabled={actionDisabled}/>
+              </label>
+              <label className="etc-edit-wide">{t("标签")}
+                <input name="tags" defaultValue={task.tags.join(", ")} maxLength={2000} placeholder={t("用逗号分隔")} disabled={actionDisabled}/>
+              </label>
+            </div>
+            <label className="etc-edit-wide">{t("任务说明")}
+              <textarea name="body" rows={3} defaultValue={task.body} maxLength={20_000} disabled={actionDisabled}/>
+            </label>
+            <div className="etc-composer-actions">
+              <button type="submit" className="etc-button is-primary" disabled={actionDisabled || busy === "edit"}>
+                {busy === "edit" ? <><LoaderCircle size={14} className="spin" aria-hidden="true"/>{t("保存中…")}</> : t("保存修改")}
+              </button>
+              <button type="button" className="etc-button" disabled={actionDisabled} onClick={event => {
+                const form = event.currentTarget.form;
+                if (form) form.reset();
+              }}>{t("重置")}</button>
+            </div>
+          </form>
+        </details>}
       </>}
     </div>
 
@@ -436,6 +818,23 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
           void performActions(key, [next.action], { clearComposer: next.clearComposer });
         }}>{busy ? t("处理中…") : confirmTitle.replace(/？$/, "")}</button>
       </div>
+    </CreationDialog>}
+
+    {confirmAttachment && <CreationDialog title={t("删除附件？")} close={() => setConfirmAttachment(undefined)} closeLabel={t("关闭确认")} showHost={false}>
+      <p>{t("附件“{0}”会从任务中永久移除。", confirmAttachment.name)}</p>
+      <div className="quick-actions">
+        <button type="button" disabled={!!attachmentBusyId} onClick={() => setConfirmAttachment(undefined)}>{t("取消")}</button>
+        <button type="button" className="text-danger" disabled={!!attachmentBusyId} onClick={() => { if (confirmAttachment) void removeAttachment(confirmAttachment); }}>
+          {attachmentBusyId ? t("删除中…") : t("删除附件")}
+        </button>
+      </div>
+    </CreationDialog>}
+
+    {preview && <CreationDialog title={preview.name} close={() => {
+      if (previewRef.current) { URL.revokeObjectURL(previewRef.current.url); previewRef.current = undefined; }
+      setPreview(undefined);
+    }} closeLabel={t("关闭预览")} showHost={false} className="etc-preview-dialog">
+      <img className="etc-attachment-image" src={preview.url} alt={preview.name}/>
     </CreationDialog>}
   </div>;
 }

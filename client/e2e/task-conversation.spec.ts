@@ -19,6 +19,8 @@ test.use({ serviceWorkers: "block" });
 type TranscriptPart = Record<string, unknown> & { t: string };
 type Pending = Record<string, unknown> & { kind: string; id: string };
 
+type BoardAttachment = { id: string; task_id: string; name: string; mime: string; size: number; created_at: string; created_by: string; data?: string };
+
 type BoardTask = {
   id: string;
   title: string;
@@ -37,6 +39,13 @@ type BoardTask = {
   tail: string;
   sessionId: string;
   mode: string;
+  hidden: number;
+  due_at: string;
+  est_minutes: number;
+  cycle: string;
+  cycle_interval: number;
+  created_by: string;
+  attachments: BoardAttachment[];
 };
 
 type BoardRequest = { path: string; method: string; body?: Record<string, any> };
@@ -58,6 +67,13 @@ function taskState(overrides: Partial<BoardTask> & { id: string; title: string }
     tail: "",
     sessionId: "ses_fixture",
     mode: "session",
+    hidden: 0,
+    due_at: "",
+    est_minutes: 0,
+    cycle: "once",
+    cycle_interval: 0,
+    created_by: "owner",
+    attachments: [],
     ...overrides,
   };
 }
@@ -86,12 +102,15 @@ async function startBoard(): Promise<{ server: Server; baseUrl: string; tasks: M
   tasks.set("T-0122", taskState({ id: "T-0122", title: "待验收：打回确认", status: "review", result: "初版需要确认。", transcript: [], runStatus: "review" }));
   tasks.set("T-0123", taskState({ id: "T-0123", title: "待验收：通过和重开", status: "review", result: "可以验收。", transcript: [], runStatus: "review" }));
   tasks.set("T-0124", taskState({ id: "T-0124", title: "历史运行日志回退", status: "done", result: "任务已完成。", transcript: [], runStatus: "succeeded", tail: "回退日志\n第二行" }));
+  tasks.set("T-0126", taskState({ id: "T-0126", title: "已取消任务可重开", status: "cancelled", result: "已取消。", transcript: [], runStatus: "cancelled" }));
 
   const row = (task: BoardTask) => ({
     id: task.id, title: task.title, body: task.body, result: task.result,
     priority: task.priority, priorityLabel: `P${task.priority}`, status: task.status,
     device: task.device, project: task.project, bot: task.bot, owner: task.owner, finished_by: "",
-    hidden: 0, attempts: 1, due_at: "", tags: task.tags,
+    hidden: task.hidden, attempts: 1, due_at: task.due_at, est_minutes: task.est_minutes,
+    cycle: task.cycle, cycle_interval: task.cycle_interval, created_by: task.created_by,
+    tags: task.tags,
     created_at: "2026-12-25T08:00:00.000Z", updated_at: "2026-12-25T08:22:20.251Z", claimed_at: task.status === "todo" ? "" : "2026-12-25T08:02:00.000Z",
   });
   const runPayload = (task: BoardTask) => ({
@@ -117,11 +136,58 @@ async function startBoard(): Promise<{ server: Server; baseUrl: string; tasks: M
       if (url.pathname === "/api/devices") { response.end(JSON.stringify([{ slug: "local-box", name: "本机", aliases: "local", note: "", local: 1 }])); return; }
       if (url.pathname === "/api/projects") { response.end(JSON.stringify([{ slug: "portal", name: "门户", devices: ["local-box"], aliases: "portal" }])); return; }
       if (url.pathname === "/api/tasks" && method === "GET") {
-        const list = [...tasks.values()];
+        const list = [...tasks.values()].filter(task => url.searchParams.get("hidden") === "all" || !task.hidden);
         const runs: Record<string, unknown> = {};
         for (const task of list) if (task.status === "doing") runs[task.id] = { status: task.runStatus, bot: task.bot, started_at: "2026-12-25T08:02:01.000Z", last_line: task.tail || "处理中", elapsed_seconds: 12, idle_seconds: 1, changed_count: 1, source: "client" };
         response.end(JSON.stringify({ tasks: list.map(row), stats: { total: list.length, by_status: {}, hidden: 0, overdue: 0, bots: 1 }, runs }));
         return;
+      }
+      if (url.pathname === "/api/tasks" && method === "POST") {
+        record();
+        const id = `T-${130 + tasks.size}`;
+        const task = taskState({
+          id, title: String(body?.title ?? ""), body: String(body?.body ?? ""), priority: Number(String(body?.priority ?? "P2").replace("P", "")) || 2,
+          device: String(body?.device ?? ""), project: String(body?.project ?? ""), bot: String(body?.bot ?? ""), owner: "", tags: [], due_at: String(body?.due_at ?? ""),
+        });
+        tasks.set(id, task);
+        response.statusCode = 201;
+        response.end(JSON.stringify(row(task)));
+        return;
+      }
+      const attachmentMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/attachments(?:\/([^/]+))?$/);
+      if (attachmentMatch) {
+        const task = tasks.get(decodeURIComponent(attachmentMatch[1]!));
+        if (!task) { response.statusCode = 404; response.end(JSON.stringify({ error: "任务不存在" })); return; }
+        const attachmentId = attachmentMatch[2] ? decodeURIComponent(attachmentMatch[2]) : undefined;
+        response.setHeader("content-type", "application/json");
+        if (!attachmentId && method === "POST") {
+          record();
+          const raw = Buffer.from(String(body?.data ?? ""), "base64");
+          const attachment: BoardAttachment = {
+            id: String(Date.now() + task.attachments.length), task_id: task.id, name: String(body?.name ?? "attachment"),
+            mime: String(body?.type ?? "application/octet-stream"), size: raw.length, created_at: now(), created_by: "tarobird", data: String(body?.data ?? ""),
+          };
+          task.attachments.push(attachment);
+          response.statusCode = 201;
+          response.end(JSON.stringify({ id: attachment.id, task_id: attachment.task_id, name: attachment.name, mime: attachment.mime, size: attachment.size, created_at: attachment.created_at, created_by: attachment.created_by }));
+          return;
+        }
+        if (attachmentId && method === "GET") {
+          const attachment = task.attachments.find(item => item.id === attachmentId);
+          if (!attachment) { response.statusCode = 404; response.end(JSON.stringify({ error: "附件不存在" })); return; }
+          response.setHeader("content-type", attachment.mime || "application/octet-stream");
+          response.setHeader("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name)}`);
+          response.end(Buffer.from(attachment.data ?? "", "base64"));
+          return;
+        }
+        if (attachmentId && method === "DELETE") {
+          record();
+          const index = task.attachments.findIndex(item => item.id === attachmentId);
+          if (index < 0) { response.statusCode = 404; response.end(JSON.stringify({ error: "附件不存在" })); return; }
+          task.attachments.splice(index, 1);
+          response.end(JSON.stringify({ ok: true }));
+          return;
+        }
       }
       const match = url.pathname.match(/^\/api\/tasks\/([^/]+)(?:\/([^/]+))?$/);
       if (match) {
@@ -136,6 +202,7 @@ async function startBoard(): Promise<{ server: Server; baseUrl: string; tasks: M
               { actor: "worker-a", action: "progress", detail: "正在处理", at: "2026-12-25T08:10:00.000Z" },
             ],
             events_total: 2, events_truncated: false,
+            attachments: task.attachments.map(({ data: _data, ...meta }) => meta),
           }));
           return;
         }
@@ -193,6 +260,19 @@ async function startBoard(): Promise<{ server: Server; baseUrl: string; tasks: M
           if (typeof body?.title === "string") task.title = body.title;
           if (typeof body?.body === "string") task.body = body.body;
           if (typeof body?.result === "string") task.result = body.result;
+          if (typeof body?.priority === "string" || typeof body?.priority === "number") {
+            const raw = String(body.priority).replace(/^P/i, "");
+            if (/^[0-3]$/.test(raw)) task.priority = Number(raw);
+          }
+          if (typeof body?.due_at === "string") task.due_at = body.due_at;
+          if (typeof body?.est_minutes === "number") task.est_minutes = body.est_minutes;
+          if (typeof body?.cycle === "string") task.cycle = body.cycle;
+          if (typeof body?.cycle_interval === "number") task.cycle_interval = body.cycle_interval;
+          if (typeof body?.device === "string") task.device = body.device;
+          if (typeof body?.project === "string") task.project = body.project;
+          if (typeof body?.bot === "string") task.bot = body.bot;
+          if (Array.isArray(body?.tags)) task.tags = body.tags.map(String);
+          if (body?.hidden !== undefined) task.hidden = body.hidden ? 1 : 0;
           response.end(JSON.stringify(row(task))); return;
         }
         response.statusCode = 400;
@@ -267,7 +347,7 @@ test("external tasks opt-in list opens a task conversation and maps every task a
     const section = page.locator(".external-tasks-section");
     await expect(section).toBeVisible();
     await expect(section).toContainText("外部任务");
-    await expect(section.locator(".external-task-row")).toHaveCount(5);
+    await expect(section.locator(".external-task-row")).toHaveCount(6);
     const row = section.locator('.external-task-row[data-task-id="T-0120"]');
     await expect(row).toContainText("外部任务会话验证");
     await expect(row).toContainText("进行中");
@@ -372,6 +452,96 @@ test("external tasks opt-in list opens a task conversation and maps every task a
     await page.locator('.external-task-row[data-task-id="T-0124"]').click();
     await expect(view.locator(".etc-tail")).toContainText("回退日志");
     await expect(view.locator(".etc-tail")).toContainText("第二行");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("external task attachments, editing, comments, visibility and creation work end to end", async ({ page }) => {
+  test.setTimeout(150_000);
+  const harness = await launch(page);
+  try {
+    await enableExternalTasks(page);
+    const view = page.locator(".external-task-conversation");
+    const section = page.locator(".external-tasks-section");
+
+    // Cancelled tasks remain listed so they can be reopened.
+    await expect(section.locator('.external-task-row[data-task-id="T-0126"]')).toBeVisible();
+
+    // Attachments: upload, download, preview button, delete.
+    await section.locator('.external-task-row[data-task-id="T-0124"]').click();
+    await expect(view.locator(".etc-header h1")).toHaveText("历史运行日志回退");
+    await view.locator('.etc-attachments input[type="file"]').setInputFiles({ name: "report.txt", mimeType: "text/plain", buffer: Buffer.from("hello attachment") });
+    await expectRecorded(harness.board, "/api/tasks/T-0124/attachments", "POST", body => body.name === "report.txt" && Buffer.from(String(body.data), "base64").toString("utf8") === "hello attachment");
+    await expect(view.locator(".etc-attachment-name")).toHaveText("report.txt");
+    const downloadPromise = page.waitForEvent("download");
+    await view.getByRole("button", { name: "下载附件：report.txt", exact: true }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe("report.txt");
+    await view.getByRole("button", { name: "删除附件：report.txt", exact: true }).click();
+    const deleteDialog = page.getByRole("dialog", { name: "删除附件？", exact: true });
+    await expect(deleteDialog).toBeVisible();
+    await deleteDialog.getByRole("button", { name: "删除附件", exact: true }).click();
+    await expect.poll(() => harness.board.requests.some(request => request.method === "DELETE" && request.path.startsWith("/api/tasks/T-0124/attachments/"))).toBe(true);
+    await expect(view.locator(".etc-attachment-name")).toHaveCount(0);
+
+    // Edit extended task fields.
+    await view.locator(".etc-edit-panel > summary").click();
+    await view.locator('select[name="priority"]').selectOption("P1");
+    await view.locator('input[name="estMinutes"]').fill("15");
+    await view.locator('select[name="cycle"]').selectOption("interval");
+    await view.locator('input[name="cycleInterval"]').fill("3");
+    await view.locator('input[name="tags"]').fill("ops, ui");
+    await view.getByRole("button", { name: "保存修改", exact: true }).click();
+    await expect.poll(() => harness.board.requests.some(request => request.method === "PATCH" && request.path === "/api/tasks/T-0124"
+      && request.body?.priority === "P1" && request.body?.est_minutes === 15 && request.body?.cycle === "interval"
+      && request.body?.cycle_interval === 3 && Array.isArray(request.body?.tags) && request.body.tags.join(",") === "ops,ui")).toBe(true);
+    await expect(view.locator(".etc-header .task-board-priority")).toHaveText("P1");
+
+    // Comment.
+    await view.locator(".etc-comment-panel > summary").click();
+    await view.getByLabel("评论内容", { exact: true }).fill("补充说明");
+    await view.getByRole("button", { name: "发表评论", exact: true }).click();
+    await expectRecorded(harness.board, "/api/tasks/T-0124/comment", "POST", body => body.text === "补充说明");
+
+    // Hide and unhide.
+    await view.getByRole("button", { name: "隐藏任务", exact: true }).click();
+    await expect.poll(() => harness.board.requests.some(request => request.method === "PATCH" && request.path === "/api/tasks/T-0124" && request.body?.hidden === true)).toBe(true);
+    await expect(view.locator(".etc-hidden-badge")).toContainText("已隐藏");
+    await view.getByRole("button", { name: "恢复显示", exact: true }).click();
+    await expect.poll(() => harness.board.requests.some(request => request.method === "PATCH" && request.path === "/api/tasks/T-0124" && request.body?.hidden === false)).toBe(true);
+    await expect(view.locator(".etc-hidden-badge")).toHaveCount(0);
+
+    // Doing state transition action.
+    await view.getByRole("button", { name: "返回会话列表", exact: true }).click();
+    await section.locator('.external-task-row[data-task-id="T-0120"]').click();
+    await view.getByRole("button", { name: "标记阻塞", exact: true }).click();
+    await expectRecorded(harness.board, "/api/tasks/T-0120/blocked", "POST", () => true);
+    await expect(view.locator(".etc-status")).toContainText("受阻");
+
+    // Cancelled task reopen.
+    await view.getByRole("button", { name: "返回会话列表", exact: true }).click();
+    await section.locator('.external-task-row[data-task-id="T-0126"]').click();
+    await view.getByRole("button", { name: "重开", exact: true }).click();
+    await expectRecorded(harness.board, "/api/tasks/T-0126/reopen", "POST", () => true);
+    await expect(view.locator(".etc-status")).toContainText("待办");
+
+    // Create a task with an attachment from the board panel.
+    await view.getByRole("button", { name: "返回会话列表", exact: true }).click();
+    await section.getByRole("button", { name: "打开外部任务看板", exact: false }).click();
+    const boardDialog = page.getByRole("dialog", { name: "外部任务", exact: true });
+    await expect(boardDialog).toBeVisible();
+    await boardDialog.getByRole("button", { name: "新建任务", exact: false }).click();
+    const createDialog = page.getByRole("dialog", { name: "新建任务", exact: true });
+    await expect(createDialog).toBeVisible();
+    await createDialog.locator('input[name="title"]').fill("新建带附件任务");
+    await createDialog.locator('textarea[name="body"]').fill("由 TaroBird 创建");
+    await createDialog.locator('input[type="file"]').setInputFiles({ name: "new.txt", mimeType: "text/plain", buffer: Buffer.from("new file") });
+    await createDialog.getByRole("button", { name: "创建并上传附件", exact: true }).click();
+    await expectRecorded(harness.board, "/api/tasks", "POST", body => body.title === "新建带附件任务" && body.body === "由 TaroBird 创建");
+    await expect.poll(() => harness.board.requests.some(request => request.method === "POST" && /^\/api\/tasks\/T-\d+\/attachments$/.test(request.path) && request.body?.name === "new.txt")).toBe(true);
+    await expect(boardDialog).toContainText("已创建任务");
+    await expect(boardDialog).toContainText("新建带附件任务");
   } finally {
     await harness.close();
   }

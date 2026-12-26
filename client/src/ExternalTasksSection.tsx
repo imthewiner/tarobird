@@ -45,7 +45,7 @@ export function ExternalTasksSection({ connection, enabled, online, visible = tr
     const current = ++seq.current;
     if (!quiet) setLoading(true);
     try {
-      const next = await loadProviderTasks(connection, { limit: 50 }, controller.signal);
+      const next = await loadProviderTasks(connection, { status: "all", limit: 50 }, controller.signal);
       if (controller.signal.aborted || current !== seq.current) return;
       hasData.current = true;
       setData(next);

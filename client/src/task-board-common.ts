@@ -2,7 +2,7 @@ import type { TaskProviderTask } from "../../src/client-protocol/task-providers.
 import { HubHttpError } from "./http-error.js";
 import { localeIntlTag, t, useLocale } from "./i18n.js";
 
-export type TaskErrorOperation = "list" | "detail" | "catalog" | "run" | "action";
+export type TaskErrorOperation = "list" | "detail" | "catalog" | "run" | "action" | "attachment";
 
 export function taskErrorText(error: unknown, operation: TaskErrorOperation): string {
   const code = error instanceof HubHttpError ? error.code : "";
@@ -16,6 +16,7 @@ export function taskErrorText(error: unknown, operation: TaskErrorOperation): st
   if (operation === "catalog") return t("无法读取任务源设置，请检查连接后重试。");
   if (operation === "run") return t("无法读取运行记录，请稍后重试。");
   if (operation === "action") return t("任务操作失败，请稍后重试。");
+  if (operation === "attachment") return t("附件操作失败，请稍后重试。");
   return t("无法读取任务，请检查任务源连接后重试。");
 }
 
@@ -48,6 +49,11 @@ export function eventActionLabel(action: string): string {
     case "reopen": return t("重新打开");
     case "lease_expired": return t("租约过期");
     case "recur": return t("周期续期");
+    case "attachment": return t("上传附件");
+    case "attachment_remove": return t("删除附件");
+    case "edit": return t("编辑任务");
+    case "hide": return t("隐藏任务");
+    case "unhide": return t("恢复显示");
     default: return action;
   }
 }

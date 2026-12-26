@@ -7,8 +7,14 @@ export const TASK_PROVIDERS_CAPABILITY = "tasks.providers.v1";
 export const TASK_PROVIDERS_TASKS_CAPABILITY = "tasks.providers.tasks.v1";
 /** The Host proxies task runs and owner task actions to the tracker. */
 export const TASK_PROVIDERS_ACTIONS_CAPABILITY = "tasks.providers.actions.v1";
+/** The Host proxies task attachment list/upload/download/delete. */
+export const TASK_PROVIDERS_ATTACHMENTS_CAPABILITY = "tasks.providers.attachments.v1";
+/** The Host accepts extended task editing and hidden-task listing. */
+export const TASK_PROVIDERS_CONTROL_CAPABILITY = "tasks.providers.control.v1";
 export const taskTranscriptMaxParts = 400;
 export const taskTranscriptMaxBytes = 200 * 1024;
+export const taskAttachmentMaxBytes = 20 * 1024 * 1024;
+export const taskAttachmentRequestBytes = Math.ceil(taskAttachmentMaxBytes * 4 / 3) + 512 * 1024;
 
 /** Local copy of `idSchema`: importing it from ./index.js would close a cycle,
  * because the server capability list names this module's capability. */
@@ -231,9 +237,13 @@ export const taskProviderTaskSchema = z.object({
   bot: z.string().max(120),
   owner: z.string().max(120),
   finishedBy: z.string().max(120),
+  createdBy: z.string().max(120).default(""),
   hidden: z.boolean(),
   attempts: z.number().int().nonnegative(),
   dueAt: z.string().max(64),
+  estMinutes: z.number().int().nonnegative().default(0),
+  cycle: z.string().max(32).default("once"),
+  cycleInterval: z.number().int().nonnegative().default(0),
   createdAt: z.string().max(64),
   updatedAt: z.string().max(64),
   claimedAt: z.string().max(64),
@@ -242,11 +252,23 @@ export const taskProviderTaskSchema = z.object({
 });
 export type TaskProviderTask = z.infer<typeof taskProviderTaskSchema>;
 
+export const taskProviderAttachmentSchema = z.object({
+  id: z.string().min(1).max(64),
+  taskId: z.string().max(64).default(""),
+  name: z.string().max(300),
+  mime: z.string().max(120).default(""),
+  size: z.number().int().nonnegative().default(0),
+  createdAt: z.string().max(64).default(""),
+  createdBy: z.string().max(120).default(""),
+});
+export type TaskProviderAttachment = z.infer<typeof taskProviderAttachmentSchema>;
+
 export const taskProviderTaskDetailSchema = taskProviderTaskSchema.extend({
   body: z.string().max(taskBodyMaxLength),
   result: z.string().max(20_000),
   eventsTotal: z.number().int().nonnegative(),
   eventsTruncated: z.boolean(),
+  attachments: z.array(taskProviderAttachmentSchema).max(200).default([]),
   run: taskProviderRunDetailSchema.nullable(),
 });
 export type TaskProviderTaskDetail = z.infer<typeof taskProviderTaskDetailSchema>;
@@ -289,6 +311,7 @@ export type TaskProviderTaskDetailResponse = z.infer<typeof taskProviderTaskDeta
 export const taskProviderTasksQuerySchema = z.object({
   providerId: z.string().regex(TASK_PROVIDER_ID).optional(),
   status: z.enum(["all", "todo", "doing", "review", "done", "failed", "blocked", "cancelled"]).optional(),
+  hidden: z.enum(["visible", "all"]).optional(),
   q: z.string().trim().max(200).optional(),
   device: z.string().trim().max(120).optional(),
   project: z.string().trim().max(120).optional(),
@@ -317,6 +340,11 @@ export const taskProviderTaskPatchSchema = z.object({
   body: z.string().max(taskBodyMaxLength).optional(),
   priority: taskPrioritySchema.optional(),
   due: z.string().trim().max(40).optional(),
+  estMinutes: z.number().int().min(0).max(1_000_000).optional(),
+  cycle: z.enum(["once", "daily", "weekly", "monthly", "interval"]).optional(),
+  cycleInterval: z.number().int().min(0).max(3650).optional(),
+  device: z.string().trim().max(120).optional(),
+  project: z.string().trim().max(120).optional(),
   tags: z.array(z.string().trim().min(1).max(120)).max(32).optional(),
   bot: z.string().trim().max(64).optional(),
   hidden: z.boolean().optional(),
@@ -379,3 +407,43 @@ export const taskProviderTaskRunResponseSchema = z.object({
   fetchedAt: z.number(),
 });
 export type TaskProviderTaskRunResponse = z.infer<typeof taskProviderTaskRunResponseSchema>;
+
+export const taskProviderAttachmentIdSchema = z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/);
+const taskAttachmentBase64Max = Math.ceil(taskAttachmentMaxBytes * 4 / 3) + 1024;
+
+export const taskProviderAttachmentQuerySchema = z.object({
+  providerId: z.string().regex(TASK_PROVIDER_ID).optional(),
+  id: z.string().trim().min(1).max(64),
+  attachmentId: taskProviderAttachmentIdSchema,
+}).strict();
+export type TaskProviderAttachmentQuery = z.infer<typeof taskProviderAttachmentQuerySchema>;
+
+export const taskProviderAttachmentUploadSchema = z.object({
+  providerId: z.string().regex(TASK_PROVIDER_ID).optional(),
+  id: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(255),
+  mime: z.string().trim().max(120).optional(),
+  data: z.string().min(1).max(taskAttachmentBase64Max).regex(/^[A-Za-z0-9+/]*={0,2}$/),
+}).strict();
+export type TaskProviderAttachmentUpload = z.infer<typeof taskProviderAttachmentUploadSchema>;
+
+export const taskProviderAttachmentUploadResultSchema = z.object({
+  providerId: z.string(),
+  taskId: z.string().min(1).max(64),
+  attachment: taskProviderAttachmentSchema,
+});
+export type TaskProviderAttachmentUploadResult = z.infer<typeof taskProviderAttachmentUploadResultSchema>;
+
+export const taskProviderAttachmentDownloadSchema = z.object({
+  providerId: z.string(),
+  taskId: z.string().min(1).max(64),
+  attachmentId: z.string().min(1).max(64),
+  name: z.string().max(300).default(""),
+  mime: z.string().max(120).default(""),
+  size: z.number().int().nonnegative().default(0),
+  data: z.string().min(1).max(taskAttachmentBase64Max),
+});
+export type TaskProviderAttachmentDownload = z.infer<typeof taskProviderAttachmentDownloadSchema>;
+
+export const taskProviderAttachmentDeleteResultSchema = z.object({ ok: z.literal(true) });
+export type TaskProviderAttachmentDeleteResult = z.infer<typeof taskProviderAttachmentDeleteResultSchema>;
