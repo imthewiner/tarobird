@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { assetPath, assetHandler, APP_CSP, PLUGIN_CSP } from '../assets.mjs';
 import { developmentPaths, isolatedRoot } from '../isolation.mjs';
-import { internalResource, pluginNetworkRequest, secureContents, secureSession, secureWebPreferences, widgetNetworkRequest } from '../security.mjs';
+import { internalResource, pluginNetworkRequest, secureContents, secureSession, secureWebPreferences, widgetNetworkRequest, clientAssetsFeedURL } from '../security.mjs';
 import { EventEmitter } from 'node:events';
 
 async function fixture(t) {
@@ -40,6 +40,46 @@ test('static handler sets CSP/nosniff and denies untrusted initiators and writes
   assert.equal((await handler({ ...input, initiatorOrigin: 'https://evil.example' })).status, 403);
   assert.equal((await handler({ ...input, method: 'POST' })).status, 405); assert.equal(reads, 1);
 });
+test('static handler accepts a dynamic active-bundle root for desktop interface updates', async t => {
+  const { root, dist } = await fixture(t);
+  const updated = path.join(root, 'updated');
+  await mkdir(updated);
+  await writeFile(path.join(updated, 'index.html'), 'updated app');
+  let active = dist;
+  assert.equal(await assetPath(() => active, 'tarobot://app/index.html'), await realpath(path.join(dist, 'index.html')));
+  active = updated;
+  assert.equal(await assetPath(() => active, 'tarobot://app/index.html'), await realpath(path.join(updated, 'index.html')));
+  await assert.rejects(assetPath(() => '', 'tarobot://app/index.html'));
+});
+
+test('desktop interface feed allows only the fixed signed channel endpoints over GET/HEAD/OPTIONS', () => {
+  for (const url of [
+    'https://8790.test.dxkj.online/client-assets/latest.json',
+    'https://8790.test.dxkj.online/client-assets/manifest.json',
+    'https://8790.test.dxkj.online/client-assets/manifest.sig',
+    'https://8790.test.dxkj.online/client-assets/client-assets-1.9.7.zip',
+    'http://192.168.0.144:8790/client-assets/latest.json',
+  ]) assert.equal(clientAssetsFeedURL(url), true, url);
+  for (const url of [
+    'https://example.com/client-assets/latest.json',
+    'http://8790.test.dxkj.online/client-assets/latest.json',
+    'https://8790.test.dxkj.online/other/latest.json',
+    'https://8790.test.dxkj.online/client-assets/other.json',
+    'https://8790.test.dxkj.online/client-assets/latest.json?x=1',
+    'https://user:pass@8790.test.dxkj.online/client-assets/latest.json',
+  ]) assert.equal(clientAssetsFeedURL(url), false, url);
+  const session = new EventEmitter(); Object.assign(session, {
+    setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
+    webRequest: { onBeforeRequest: fn => session.network = fn, onBeforeSendHeaders: fn => session.send = fn, onHeadersReceived: fn => session.receive = fn },
+  });
+  secureSession(session);
+  const feed = { url: 'https://8790.test.dxkj.online/client-assets/latest.json', method: 'GET', resourceType: 'xhr', frame: { url: 'tarobot://app/index.html' } };
+  session.network(feed, result => assert.deepEqual(result, { cancel: false }));
+  session.network({ ...feed, method: 'OPTIONS' }, result => assert.deepEqual(result, { cancel: false }));
+  session.network({ ...feed, method: 'POST' }, result => assert.deepEqual(result, { cancel: true }));
+  session.network({ ...feed, url: 'https://8790.test.dxkj.online/other' }, result => assert.deepEqual(result, { cancel: true }));
+});
+
 test('module workers use JavaScript MIME under nosniff', async t => {
   const { dist } = await fixture(t); await writeFile(path.join(dist, 'pdf.worker.mjs'), 'self.onmessage=()=>{};');
   const handler = assetHandler(dist, async () => new Response('worker'));

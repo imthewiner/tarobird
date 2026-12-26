@@ -12,8 +12,21 @@ import { ELECTRON_RIGHTS, electronSigningRole, credentialCodeIdentifier, electro
 import { entitlementsPlist } from './macos-signing.mjs';
 import { verifyElectronShell } from './verify-electron-shell.mjs';
 import { cloudAccountOrigin } from '../electron/cloud-account.mjs';
+import { parsePublicKey } from '../electron/client-assets.mjs';
 
 const exec = promisify(execFile), client = fileURLToPath(new URL('..', import.meta.url));
+async function readClientAssetsPublicKey() {
+  const configured = process.env.TAROBOT_CLIENT_ASSETS_PUBLIC_KEY;
+  let bytes;
+  if (configured) {
+    bytes = configured.includes('BEGIN PUBLIC KEY') ? Buffer.from(configured) : await readFile(await realpath(configured));
+  } else {
+    try { bytes = await readFile(await realpath(path.join(client, 'electron', 'client-assets-pubkey.pem'))); }
+    catch { return undefined; }
+  }
+  if (!parsePublicKey(bytes)) throw new Error('invalid_client_assets_public_key');
+  return bytes;
+}
 // ESM main also bundles CommonJS dependencies such as ws. Give esbuild's
 // generated require shim a module-local Node require, never a renderer global.
 export const desktopMainBundleOptions = Object.freeze({
@@ -33,7 +46,9 @@ export async function packageDesktop(options) {
   if (production && !options.updater) throw new Error('production_updater_required');
   if (production && !options.exporter) throw new Error('production_migration_exporter_required');
   const source = path.join(root, 'application'), native = path.join(root, 'native'), host = path.join(root, 'host');
+  const clientAssetsPublicKey = await readClientAssetsPublicKey();
   await mkdir(source, { recursive: false }); await mkdir(native);
+  if (clientAssetsPublicKey) await writeFile(path.join(native, 'client-assets-pubkey.pem'), clientAssetsPublicKey, { mode: 0o644 });
   const pkg = JSON.parse(await readFile(path.join(client, 'package.json'), 'utf8'));
   const nativeConfig = JSON.parse(await readFile(path.join(client, 'src-tauri/tauri.conf.json'), 'utf8'));
   const helper = await realpath(options.helper), addon = await realpath(options.addon);

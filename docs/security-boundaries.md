@@ -153,6 +153,16 @@ restricting scripts, workers and WebView networking to the App origin while
 preserving local media previews; Hub requests use the native transport. See
 [content policy and verification limits](client/mobile-content-policy-2026-10-11.md).
 
+Signed interface-bundle updates widen network access only to the fixed static
+channel: the two configured origins and the `/client-assets/` feed, manifest,
+signature and archive endpoints (GET/HEAD/OPTIONS). Android allows them in its WebView
+`connect-src`; Electron allows the same origins in `APP_CSP` and rejects every
+other external renderer request in `security.mjs`. Signature, per-file SHA-256,
+bundle digest and the App version gate are verified natively against a key pinned
+outside the web layer; a bundle can replace web assets only, not native code,
+permissions, the Host or the packaged App. See
+[asset hot update](client/asset-hot-update.md).
+
 Mobile shares are untrusted input. Android accepts granted `content:` resources,
 rejects `file:` and its own FileProvider, then copies into an app-private directory.
 iOS uses a Share extension and the `group.com.tarocub.client` container. This

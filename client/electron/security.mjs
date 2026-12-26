@@ -1,6 +1,17 @@
 import { APP_ORIGIN, isEntryURL } from './contract.mjs';
 import { isDesignDocumentURL } from './design-document.mjs';
 
+// Signed interface-bundle feed: only the fixed static channel endpoints are
+// reachable from the App renderer. Everything else stays offline.
+const CLIENT_ASSETS_FEED_ORIGINS = ['https://8790.test.dxkj.online', 'http://192.168.0.144:8790'];
+const CLIENT_ASSETS_FEED_PATH = /^\/client-assets\/(?:latest\.json|manifest\.json|manifest\.sig|client-assets-[A-Za-z0-9._-]+\.zip)$/;
+export function clientAssetsFeedURL(raw) {
+  try {
+    const url = new URL(raw);
+    return CLIENT_ASSETS_FEED_ORIGINS.includes(url.origin) && !url.username && !url.password
+      && !url.search && !url.hash && CLIENT_ASSETS_FEED_PATH.test(url.pathname);
+  } catch { return false; }
+}
 export function internalResource(raw) {
   try {
     const url = new URL(raw);
@@ -93,7 +104,10 @@ export function secureSession(session, { owns = () => false, systemPreferences, 
   // Widgets have no network (1.5.1 policy, restored 2026-11-23): every request that is not one of the App's own
   // resources or an installed plugin's own guest frame is cancelled here, outside the page. widgetNetworkRequest
   // above is kept, unused, for a later design.
-  session.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !internalResource(details.url) && !pluginNetworkRequest(details) }));
+  session.webRequest.onBeforeRequest((details, callback) => {
+    const feedRequest = ['GET', 'HEAD', 'OPTIONS'].includes(String(details.method ?? 'GET').toUpperCase()) && clientAssetsFeedURL(details.url);
+    callback({ cancel: !internalResource(details.url) && !pluginNetworkRequest(details) && !feedRequest });
+  });
   // Widget requests never carry or receive cookies or HTTP credentials. Every
   // allowed external request is a widget request, but its frame can detach
   // after onBeforeRequest (details.frame becomes null), so strip by URL alone.

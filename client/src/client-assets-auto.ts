@@ -1,10 +1,10 @@
-import { Capacitor } from "@capacitor/core";
-import { clientAssets, clientAssetsAvailable } from "./client-assets.js";
+import { clientAssets, clientAssetsAvailable, isClientAssetsSupported } from "./client-assets.js";
 
-// Automatic interface bundles for the Android shell. The App checks the published
-// feed on launch, stages a newer signed bundle and activates it once. Everything is
-// verified natively against the key pinned in the APK, so a failed or hostile feed
-// can only ever leave the built-in assets in place.
+// Automatic interface bundles for the Android and Electron shells. The App
+// checks the published feed on launch, stages a newer signed bundle and
+// activates it once. Everything is verified natively against the key pinned in
+// the App, so a failed or hostile feed can only ever leave the built-in assets
+// in place.
 const LAST_CHECK_KEY = "tarobot.clientAssets.lastCheck";
 const MIN_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
@@ -25,17 +25,18 @@ function stamp(): void {
 }
 
 /**
- * Runs once per process: Android, pinned key and a published feed are all required.
- * `force` skips the interval, which the settings panel uses for a manual check.
+ * Runs once per process: a supported shell, pinned key and a published feed are
+ * all required. `force` skips the interval, which the settings panel uses for a
+ * manual check.
  */
 export async function autoUpdateClientAssets(options: { force?: boolean } = {}): Promise<void> {
-  if (Capacitor.getPlatform() !== "android" || !Capacitor.isNativePlatform()) return;
+  if (!isClientAssetsSupported()) return;
   const { available } = await clientAssetsAvailable().catch(() => ({ available: false }));
   if (!available) return;
   if (!options.force && Date.now() - lastCheck() < MIN_INTERVAL_MS) return;
   stamp();
   const staged = await clientAssets.check().catch(() => ({ ok: false } as { ok: boolean; version?: string }));
   if (!staged?.ok || !staged.version) return;
-  // Activation re-points Capacitor's local server and reloads the WebView.
+  // Android re-points its local server and Electron reloads the owned window.
   await clientAssets.activate(staged.version).catch(() => false);
 }

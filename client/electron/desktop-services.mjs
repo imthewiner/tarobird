@@ -13,6 +13,7 @@ import { resolveElectronLocale, pickElectronCopy } from './locale.mjs';
 import { windowsUnreadBadge } from './windows-unread-badge.mjs';
 import { readClipboardImage } from './clipboard-image.mjs';
 import { DesktopCloudAccount } from './cloud-account.mjs';
+import { CLIENT_ASSETS_COMMANDS } from './client-assets.mjs';
 
 const empty = z.object({}).strict();
 const point = z.object({ x: z.number().finite().min(-100000).max(100000), y: z.number().finite().min(-100000).max(100000) }).strict();
@@ -38,10 +39,10 @@ export function externalURL(raw) {
 /** Main-owned OS operations. No renderer-selected executable, IPC channel,
  * filesystem root, arbitrary shell, or BrowserWindow object crosses the bridge. */
 export class DesktopServices {
-  constructor(window, electron, { platform = process.platform, launchLinks = () => [], addon, badgeChanged = () => {}, migration, autostart, setGlobalShortcut, updater, restart, reveal, devTools = false, screenService, cloudAccountOrigin } = {}) {
+  constructor(window, electron, { platform = process.platform, launchLinks = () => [], addon, badgeChanged = () => {}, migration, autostart, setGlobalShortcut, updater, restart, reveal, devTools = false, screenService, cloudAccountOrigin, clientAssets } = {}) {
     this.window = window; this.electron = electron; this.platform = platform; this.launchLinks = launchLinks;
     this.files = new DesktopFiles(window, electron, { platform, ...(addon ? { mark: file => addon.markSavedFile(file) } : {}) });
-    this.addon = addon; this.screenService = screenService; this.screenEpoch = 0;
+    this.addon = addon; this.screenService = screenService; this.screenEpoch = 0; this.clientAssets = clientAssets;
     this.badgeChanged = badgeChanged; this.migration = migration; this.autostart = autostart; this.setGlobalShortcut = setGlobalShortcut;
     this.updater = updater; this.installPrepared = false;
     this.updates = updater && new DesktopUpdates(window, updater, {
@@ -86,6 +87,15 @@ export class DesktopServices {
     if (command === 'desktop_canvas_network') return canvasNetworkRequest(input, active);
     if (command === 'desktop_cloud_account') return this.cloudAccount.perform(input, active);
     if (command === 'desktop_clipboard_image') return readClipboardImage(this.window, this.electron.clipboard, input, active);
+    if (CLIENT_ASSETS_COMMANDS.includes(command)) {
+      if (!this.clientAssets) throw new Error('client_assets_unavailable');
+      const result = await this.clientAssets.request(command, input, active);
+      if ((command === 'client_assets_activate' || command === 'client_assets_rollback') && result?.ok) {
+        // Let the IPC reply reach the document before Electron swaps the served assets.
+        setTimeout(() => { if (!this.window.isDestroyed() && active()) this.window.webContents?.reload?.(); }, 100).unref?.();
+      }
+      return result;
+    }
     if (UPDATE_COMMANDS.includes(command)) {
       if (this.migration && !this.migration.ready && ['github_update_install', 'restart_client'].includes(command)) throw new Error('migration_not_complete');
       if (!this.updates) throw new Error('github_update_configuration');

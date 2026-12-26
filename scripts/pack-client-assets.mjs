@@ -26,6 +26,13 @@ const ZIP_TIME = 0x0000;
 
 function sha256(bytes) { return createHash("sha256").update(bytes).digest("hex"); }
 
+function stableVersion(version, label) {
+  if (typeof version !== "string" || !/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(version)) {
+    throw new Error(`${label} must be a stable semantic version`);
+  }
+  return version;
+}
+
 function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value && typeof value === "object") {
@@ -118,6 +125,8 @@ export function buildBundle(options) {
   };
   if (options.minAppVersionCode) manifest.minAppVersionCode = options.minAppVersionCode;
   if (options.maxAppVersionCode) manifest.maxAppVersionCode = options.maxAppVersionCode;
+  if (options.minAppVersion) manifest.minAppVersion = stableVersion(options.minAppVersion, "minAppVersion");
+  if (options.maxAppVersion) manifest.maxAppVersion = stableVersion(options.maxAppVersion, "maxAppVersion");
   const manifestBytes = Buffer.from(canonicalJson(manifest), "utf8");
   const privateKey = typeof options.key === "string" || Buffer.isBuffer(options.key) ? createPrivateKey(options.key) : options.key;
   const signature = sign("sha256", manifestBytes, privateKey).toString("base64");
@@ -145,6 +154,8 @@ function main() {
     dist, version, appId, key: readFileSync(keyPath), base,
     minAppVersionCode: Number(arg(argv, "min-app-version-code", String(appVersionCode || 0))) || undefined,
     maxAppVersionCode: arg(argv, "max-app-version-code") ? Number(arg(argv, "max-app-version-code")) : undefined,
+    minAppVersion: arg(argv, "min-app-version"),
+    maxAppVersion: arg(argv, "max-app-version"),
   });
   mkdirSync(out, { recursive: true });
   const archiveName = `client-assets-${version}.zip`;
@@ -152,12 +163,18 @@ function main() {
   writeFileSync(join(out, "manifest.json"), built.manifestBytes);
   writeFileSync(join(out, "manifest.sig"), built.signature);
   const baseUrl = arg(argv, "base-url", "");
+  const common = {
+    version,
+    archive: `${baseUrl}/${archiveName}`, manifest: `${baseUrl}/manifest.json`, signature: `${baseUrl}/manifest.sig`,
+    digest: built.manifest.digest, baseVersion: built.manifest.baseVersion ?? null, notes: arg(argv, "notes", ""),
+    ...(built.manifest.minAppVersion ? { minAppVersion: built.manifest.minAppVersion } : {}),
+    ...(built.manifest.maxAppVersion ? { maxAppVersion: built.manifest.maxAppVersion } : {}),
+  };
   const feed = {
-    format: FORMAT, appId, android: {
-      version, appVersionCode,
-      archive: `${baseUrl}/${archiveName}`, manifest: `${baseUrl}/manifest.json`, signature: `${baseUrl}/manifest.sig`,
-      digest: built.manifest.digest, baseVersion: built.manifest.baseVersion ?? null, notes: arg(argv, "notes", ""),
-    },
+    format: FORMAT, appId,
+    android: { ...common, appVersionCode },
+    // The same complete/delta web bundle can be applied by the Electron shell.
+    desktop: { ...common },
   };
   writeFileSync(join(out, "latest.json"), `${JSON.stringify(feed, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify({

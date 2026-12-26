@@ -73,6 +73,14 @@ test("rejects a dist without index.html", () => {
   assert.throws(() => buildBundle({ dist, version: "1.9.0", appId: "com.tarobot.client", key }), /dist_missing_index_html/);
 });
 
+test("desktop version bounds are included in the signed manifest", () => {
+  const dist = fixture({ "index.html": "<html></html>" });
+  const built = buildBundle({ dist, version: "1.9.7", appId: "com.tarobot.client", key, minAppVersion: "1.9.0", maxAppVersion: "2.0.0" });
+  assert.equal(built.manifest.minAppVersion, "1.9.0");
+  assert.equal(built.manifest.maxAppVersion, "2.0.0");
+  assert.throws(() => buildBundle({ dist, version: "1.9.7", appId: "com.tarobot.client", key, minAppVersion: "1.9" }), /stable semantic version/);
+});
+
 test("file listing hashes match sha256 of the bytes", () => {
   const dist = fixture({ "index.html": "", "assets/a.txt": "hello" });
   const files = listFiles(dist);

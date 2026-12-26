@@ -26,10 +26,15 @@ const state = (overrides: Partial<ClientAssetsState> = {}): ClientAssetsState =>
   ...overrides,
 });
 
-const feed = (android: Partial<ClientAssetsFeedEntry> = {}) => ({
+const feed = (android: Partial<ClientAssetsFeedEntry> = {}, desktop?: Partial<ClientAssetsFeedEntry>) => ({
   format: 1,
   appId: CLIENT_ASSETS_APP_ID,
   android: { ...entry, ...android },
+  ...(desktop ? { desktop: { ...entry, ...desktop } } : {}),
+});
+
+const desktopState = (overrides: Partial<ClientAssetsState> = {}): ClientAssetsState => state({
+  platform: "desktop", appVersion: "1.9.0", appVersionCode: 0, ...overrides,
 });
 
 function dependencies(overrides: Record<string, unknown> = {}) {
@@ -82,6 +87,15 @@ describe("selectCandidate", () => {
   it("rejects an incomplete entry", () => {
     expect(() => selectCandidate({ format: 1, appId: CLIENT_ASSETS_APP_ID, android: { ...entry, digest: "" } }, state())).toThrow(/invalid_feed/);
   });
+
+  it("selects the desktop entry on Electron and ignores Android version codes", () => {
+    const first = selectCandidate(parseFeed(feed({ version: "1.9.6", minAppVersionCode: 9999999999 }, { version: "1.9.7" })), desktopState());
+    expect(first).toMatchObject({ ok: true, entry: { version: "1.9.7" } });
+    const old = selectCandidate(parseFeed(feed({}, { version: "1.9.7", minAppVersion: "2.0.0" })), desktopState());
+    expect(old).toEqual({ ok: false, reason: "client_assets_app_too_old" });
+    const newer = selectCandidate(parseFeed(feed({}, { version: "1.9.7", maxAppVersion: "1.8.9" })), desktopState());
+    expect(newer).toEqual({ ok: false, reason: "client_assets_app_too_new" });
+  });
 });
 
 describe("archiveName", () => {
@@ -124,5 +138,16 @@ describe("ClientAssetUpdates", () => {
     deps.native.status = vi.fn(async () => state({ configured: false }));
     const updates = new ClientAssetUpdates(deps);
     expect(await updates.check()).toEqual({ ok: false, error: "client_assets_not_configured" });
+  });
+
+  it("runs the same download and native stage flow on the desktop shell", async () => {
+    const deps = dependencies();
+    deps.native.status = vi.fn(async () => desktopState());
+    deps.fetchText = vi.fn(async (url: string) => (url.endsWith(".sig") ? "c2lnbmF0dXJl\n" : JSON.stringify(feed({ version: "1.9.6" }, { version: "1.9.1" }))));
+    deps.native.stage = vi.fn(async () => ({ ok: true, version: "1.9.1", path: "/state/client-assets/versions/1.9.1" }));
+    const updates = new ClientAssetUpdates(deps);
+    const staged = await updates.check();
+    expect(staged).toMatchObject({ ok: true, version: "1.9.1" });
+    expect(deps.native.stage).toHaveBeenCalledWith(expect.objectContaining({ manifest: expect.stringContaining('"1.9.1"') }));
   });
 });

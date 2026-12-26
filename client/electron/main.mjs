@@ -20,6 +20,7 @@ import { ScreenService } from './screen-service.mjs';
 import { ScreenCaptureHost, desktopSource } from './screen-capture-host.mjs';
 import { desktopScreenTicket } from './screen-host-control.mjs';
 import { ScreenIndicator } from './screen-indicator.mjs';
+import { DesktopClientAssets, loadClientAssetsPublicKey } from './client-assets.mjs';
 
 const { app, protocol, ipcMain, dialog } = electron;
 app.setName('TaroBird');
@@ -49,7 +50,7 @@ const installerExit = addon.notificationInstallerCommand();
 if (installerExit !== undefined && installerExit !== null) app.exit(installerExit);
 else {
   const owners = new Map();
-  let paths, migration, updater, reader, screenService, screenIndicator, autostart;
+  let paths, migration, updater, reader, screenService, screenIndicator, autostart, clientAssets;
   const helper = path.join(process.resourcesPath, 'native', process.platform === 'win32' ? 'tarobot-desktop-core.exe' : 'tarobot-desktop-core');
   const lifecycle = installDesktopLifecycle(electron, { addon, production, updating: () => updater?.installing === true || [...owners.values()].some(owner => owner.services?.updates?.preparing),
     prepareQuit: async () => { for (const owner of owners.values()) if (await owner.services?.prepareQuit?.() === false) return false; await screenService?.prepareQuit(); return true; },
@@ -57,12 +58,12 @@ else {
     quitCancelled: () => { for (const owner of owners.values()) owner.services?.quitCancelled?.(); },
     icon: path.join(application, process.platform === 'darwin' ? 'tray-macos.png' : 'icon.png'),
     createWindow: options => createDesktopWindow({ ...options,
-      assets: path.join(application, 'dist'), preload: path.join(application, 'preload.cjs'),
+      assets: () => clientAssets?.root() ?? path.join(application, 'dist'), preload: path.join(application, 'preload.cjs'),
       nativeConfig: { ...paths, executable: helper,
         keyringService: production ? 'com.tarobot.client.device' : `com.tarobot.client.device.dev-${createHash('sha256').update(paths.profile).digest('hex').slice(0, 20)}` },
       partition: 'persist:desktop-v1', owners, addon, screenService, migration, updater, production, cloudAccountOrigin: metadata.cloudAccountOrigin, quitting: () => lifecycle.quitting,
       restart: () => lifecycle.restart(), autostart: (autostart ??= new DesktopAutostart(app, { production, addon })),
-      setGlobalShortcut: (action, accelerator) => lifecycle.setGlobalShortcut(action, accelerator),
+      setGlobalShortcut: (action, accelerator) => lifecycle.setGlobalShortcut(action, accelerator), clientAssets,
     }),
   });
   const prepare = async () => {
@@ -79,6 +80,13 @@ else {
     if (acceptance) paths.legacyWebviewDirs = acceptance.legacyWebviewDirs;
     const required = await legacyDesktopPresent(paths.stateDir, paths.legacyWebviewDirs);
     await preparePaths(paths);
+    clientAssets = new DesktopClientAssets({
+      root: path.join(paths.stateDir, 'client-assets'),
+      builtinDir: path.join(application, 'dist'),
+      publicKey: loadClientAssetsPublicKey(readFileSync, process.resourcesPath),
+      appVersion: app.getVersion(),
+    });
+    await clientAssets.initialize();
     app.setName(production ? 'TaroBird' : 'TaroBird Electron Acceptance');
     app.setPath('userData', paths.profile); app.setPath('sessionData', paths.cache);
     app.setAppUserModelId(production ? 'com.tarobot.client' : 'com.tarobot.electron.acceptance');

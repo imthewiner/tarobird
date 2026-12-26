@@ -4051,6 +4051,10 @@ Run focused tests before wider validation:
   board, opt-in main-list task group and task conversation actions):
   `tests/task-providers.test.ts`, `client/e2e/task-board.spec.ts`,
   `client/e2e/task-conversation.spec.ts`; see `docs/task-providers.md`.
+- Signed client asset bundles (Android and Electron desktop hot update):
+  `scripts/pack-client-assets.node-test.mjs`, `client/tests/client-assets.test.ts`,
+  `client/electron/tests/client-assets.test.mjs`, `client/electron/tests/assets.test.mjs`;
+  see `docs/client/asset-hot-update.md`.
 - Import/runtime boundaries: `tests/transport-retirement.test.ts`,
   `tests/no-feishu-guard.test.ts`; `npm run build` enforces the source graph.
 

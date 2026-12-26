@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { ClientAssetUpdates, type ClientAssetsDependencies, type ClientAssetsState, type StagedBundle } from "./asset-updates.js";
+import { invoke, isElectron } from "./desktop-bridge.js";
 
 interface NativeClientAssets {
   status(): Promise<ClientAssetsState>;
@@ -9,8 +10,10 @@ interface NativeClientAssets {
   rollback(): Promise<{ ok: boolean; error?: string }>;
 }
 
-/** Asset bundles are Android-only today: the shell owns the WebView's base path. */
+/** Asset bundles are supported by the Android shell and the Electron desktop shell. */
 export const isAndroidClientAssets = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
+export const isElectronClientAssets = () => isElectron();
+export const isClientAssetsSupported = () => isAndroidClientAssets() || isElectronClientAssets();
 
 /**
  * Feed locations: the build-time `VITE_CLIENT_ASSETS_FEED` wins, otherwise this
@@ -53,6 +56,18 @@ export function setClientAssetsFeed(url: string): void {
 
 const native = registerPlugin<NativeClientAssets>("TaroBotClientAssets");
 
+const electronNative: NativeClientAssets = {
+  status: () => invoke<ClientAssetsState>("client_assets_status", {}),
+  writeArchive: options => invoke("client_assets_write_archive", options),
+  stage: options => invoke<StagedBundle>("client_assets_stage", options),
+  activate: options => invoke("client_assets_activate", options),
+  rollback: () => invoke("client_assets_rollback", {}),
+};
+
+function nativeClientAssets(): NativeClientAssets {
+  return isElectronClientAssets() ? electronNative : native;
+}
+
 function toBase64(bytes: Uint8Array): string {
   let binary = "";
   const chunk = 0x8000;
@@ -84,7 +99,7 @@ async function fetchBytes(url: string): Promise<Uint8Array> {
 
 const dependencies: ClientAssetsDependencies = {
   get feedUrl() { return clientAssetsFeed(); },
-  native,
+  get native() { return nativeClientAssets(); },
   fetchText,
   fetchBytes,
   toBase64,
@@ -92,11 +107,11 @@ const dependencies: ClientAssetsDependencies = {
 
 export const clientAssets = new ClientAssetUpdates(dependencies);
 
-/** Whether the UI should offer bundles at all: Android shell, pinned key, published feed. */
+/** Whether the UI should offer bundles at all: supported shell, pinned key, published feed. */
 export async function clientAssetsAvailable(): Promise<{ available: boolean; state?: ClientAssetsState }> {
-  if (!isAndroidClientAssets() || !clientAssetsFeed()) return { available: false };
+  if (!isClientAssetsSupported() || !clientAssetsFeed()) return { available: false };
   try {
-    const state = await clientAssets.status();
+    const state = await nativeClientAssets().status();
     return { available: state.configured, state };
   } catch {
     return { available: false };

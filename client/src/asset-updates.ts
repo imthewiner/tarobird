@@ -1,11 +1,14 @@
-// Signed web-asset bundles for the Capacitor shells.
+// Signed web-asset bundles for the Capacitor shells and the Electron desktop
+// shell.
 //
 // The JavaScript layer only fetches and moves bytes. The archive signature, the
-// per-file hashes and the APK version gate are verified natively against the key
-// pinned in the App (see android/.../ClientAssetStore.java), so nothing here can
-// install a bundle on its own.
+// per-file hashes and the App version gate are verified natively against the key
+// pinned in the App (see android/.../ClientAssetStore.java and
+// electron/client-assets.mjs), so nothing here can install a bundle on its own.
 export const CLIENT_ASSETS_APP_ID = "com.tarobot.client";
 export const CLIENT_ASSETS_FORMAT = 1;
+
+export type ClientAssetsPlatform = "android" | "desktop";
 
 export type ClientAssetsError =
   | "client_assets_unsupported_format"
@@ -27,17 +30,22 @@ export interface ClientAssetsFeedEntry {
   notes?: string;
   minAppVersionCode?: number;
   maxAppVersionCode?: number;
+  minAppVersion?: string;
+  maxAppVersion?: string;
 }
 
 export interface ClientAssetsFeed {
   format: number;
   appId: string;
   android?: ClientAssetsFeedEntry;
+  desktop?: ClientAssetsFeedEntry;
 }
 
 export interface ClientAssetsState {
   configured: boolean;
   appVersionCode: number;
+  platform?: ClientAssetsPlatform;
+  appVersion?: string;
   activeVersion: string;
   activeAt: number;
   serverBasePath: string;
@@ -63,21 +71,47 @@ export function parseFeed(raw: unknown): ClientAssetsFeed {
   return feed;
 }
 
+function semverParts(version: string): [number, number, number] | undefined {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version);
+  if (!match) return undefined;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareVersions(a: [number, number, number], b: [number, number, number]): number {
+  for (let at = 0; at < 3; at++) {
+    if (a[at] !== b[at]) return a[at] < b[at] ? -1 : 1;
+  }
+  return 0;
+}
+
 /**
- * Picks the Android entry when it is newer than what is already active and the
- * installed APK is inside the bundle's supported version range.
+ * Picks the entry for the current platform when it is newer than what is
+ * already active and the installed App is inside the bundle's supported range.
  */
 export function selectCandidate(feed: ClientAssetsFeed, state: ClientAssetsState): Candidate {
-  const entry = feed.android;
+  const platform = state.platform ?? "android";
+  const entry = platform === "desktop" ? feed.desktop ?? feed.android : feed.android;
   if (!entry || !entry.version || !entry.archive || !entry.manifest || !entry.signature || !entry.digest) {
     throw new Error("client_assets_invalid_feed");
   }
   if (entry.version === state.activeVersion) return { ok: false, reason: "up_to_date" };
-  if (entry.minAppVersionCode !== undefined && state.appVersionCode < entry.minAppVersionCode) {
-    return { ok: false, reason: "client_assets_app_too_old" };
+  if (platform === "android") {
+    if (entry.minAppVersionCode !== undefined && state.appVersionCode < entry.minAppVersionCode) {
+      return { ok: false, reason: "client_assets_app_too_old" };
+    }
+    if (entry.maxAppVersionCode !== undefined && state.appVersionCode > entry.maxAppVersionCode) {
+      return { ok: false, reason: "client_assets_app_too_new" };
+    }
   }
-  if (entry.maxAppVersionCode !== undefined && state.appVersionCode > entry.maxAppVersionCode) {
-    return { ok: false, reason: "client_assets_app_too_new" };
+  if (entry.minAppVersion !== undefined || entry.maxAppVersion !== undefined) {
+    const installed = state.appVersion && semverParts(state.appVersion);
+    const min = entry.minAppVersion === undefined ? undefined : semverParts(entry.minAppVersion);
+    const max = entry.maxAppVersion === undefined ? undefined : semverParts(entry.maxAppVersion);
+    if (!installed || entry.minAppVersion !== undefined && !min || entry.maxAppVersion !== undefined && !max) {
+      throw new Error("client_assets_invalid_feed");
+    }
+    if (min && compareVersions(installed, min) < 0) return { ok: false, reason: "client_assets_app_too_old" };
+    if (max && compareVersions(installed, max) > 0) return { ok: false, reason: "client_assets_app_too_new" };
   }
   return { ok: true, entry };
 }
@@ -109,7 +143,7 @@ export interface ClientAssetsProgress {
 }
 
 /**
- * Check → download → native stage. Activation is deliberately separate: the caller
+ * Check -> download -> native stage. Activation is deliberately separate: the caller
  * decides when a verified bundle may take over the current process.
  */
 export class ClientAssetUpdates {
