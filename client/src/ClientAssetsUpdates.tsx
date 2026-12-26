@@ -5,8 +5,8 @@ import { CreationDialog } from "./CreationDialog.js";
 import type { ClientAssetsState } from "./asset-updates.js";
 
 /**
- * Signed interface bundles: the web layer can be replaced without shipping an APK.
- * Only Android shows this; a build without a pinned key or a published feed opts out.
+ * Signed interface bundles: the web layer can be replaced without shipping an APK
+ * or a desktop installer. Android and Electron both show this section when configured.
  */
 export function ClientAssetsUpdates() {
   useLocale();
@@ -21,10 +21,12 @@ export function ClientAssetsUpdates() {
   }, []);
   if (!state) return null;
   const busy = ["checking", "downloading", "staging"].includes(progress.phase);
+  const upToDate = progress.error === "up_to_date";
   const check = async () => {
     const result = await clientAssets.check();
     if (result.ok && result.version) setStaged(result.version);
     else {
+      setStaged(undefined);
       const refreshed = await clientAssets.status().catch(() => undefined);
       if (refreshed) setState(refreshed);
     }
@@ -34,7 +36,9 @@ export function ClientAssetsUpdates() {
     <h3>{t("界面资源包")}</h3>
     <p>{t("当前界面：{0}", version)}</p>
     <p className="muted">{t("仅更新界面与交互逻辑，不含原生功能；完整的应用更新仍需安装安装包。")}</p>
+    <p className="muted">{t("界面资源会在启动后自动检查更新；也可点击下方按钮手动检查。")}</p>
     <button disabled={busy} onClick={() => { void check(); }}>{progress.phase === "checking" ? t("检查中…") : t("检查界面更新")}</button>
+    {upToDate && <p role="status">{t("当前界面已是最新")}</p>}
     {progress.phase === "downloading" && <p role="status">{t("正在下载界面资源…")}</p>}
     {progress.phase === "staging" && <p role="status">{t("正在校验界面资源…")}</p>}
     {staged && <><p>{t("新界面版本 {0}", staged)}</p><button className="primary" onClick={() => setConfirm(true)}>{t("下载并应用")}</button></>}

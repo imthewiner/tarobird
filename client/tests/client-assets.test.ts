@@ -120,6 +120,7 @@ describe("ClientAssetUpdates", () => {
     deps.native.status = vi.fn(async () => state({ activeVersion: "1.9.1" }));
     const updates = new ClientAssetUpdates(deps);
     expect(await updates.check()).toEqual({ ok: false, error: "up_to_date" });
+    expect(updates.snapshot()).toMatchObject({ phase: "idle", error: "up_to_date", version: "1.9.1" });
     expect(deps.native.writeArchive).not.toHaveBeenCalled();
   });
 

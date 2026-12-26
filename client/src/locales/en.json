@@ -8229,6 +8229,8 @@
   "当前界面：{0}": "Current interface: {0}",
   "内置界面": "built-in interface",
   "仅更新界面与交互逻辑，不含原生功能；完整的应用更新仍需安装安装包。": "Updates layout and interaction logic only, never native behaviour; a full App update still installs a package.",
+  "界面资源会在启动后自动检查更新；也可点击下方按钮手动检查。": "Interface bundles are checked automatically after launch; use the button below to check manually.",
+  "当前界面已是最新": "Interface is up to date",
   "检查界面更新": "Check interface update",
   "正在下载界面资源…": "Downloading interface bundle…",
   "正在校验界面资源…": "Verifying interface bundle…",

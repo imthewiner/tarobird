@@ -180,6 +180,12 @@ Release flow for the web layer:
 3. Upload `client-assets-<version>.zip`, `manifest.json`, `manifest.sig` and
    `latest.json` to the static directory, keeping the previous `manifest.json` as the
    next base.
+4. If Android and desktop retain different bases, pack each platform against its own
+   retained manifest, publish platform-suffixed archives and manifests
+   (`manifest-android.json`, `manifest-desktop.json`, matching `.sig` files) and point
+   each `latest.json` entry at its own archive/manifest/signature. A device that
+   rejects a manual check because it is already current now shows
+   "Interface is up to date" in the settings panel instead of staying silent.
 
 `versions/` keeps the active bundle plus two older ones, so the last two deltas stay
 installable; a full bundle is required if the device has rolled back to its built-in
