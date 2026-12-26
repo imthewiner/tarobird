@@ -131,6 +131,7 @@ export function verifyManifestSignature(manifestBytes, signature, key) {
 
 export function parsePublicKey(value) {
   if (!value) return undefined;
+  if (typeof value === "object" && value.type === "public" && typeof value.asymmetricKeyType === "string") return value;
   try {
     const text = Buffer.isBuffer(value) ? value.toString("utf8") : String(value);
     if (!text.includes("-----BEGIN PUBLIC KEY-----") || text.includes("PRIVATE KEY")) return undefined;

@@ -162,7 +162,11 @@ test("public key loading accepts only a public PEM and missing keys leave the fe
   t.after(() => rm(dir, { recursive: true, force: true }));
   await mkdir(path.join(dir, "native"));
   await writeFile(path.join(dir, "native", "client-assets-pubkey.pem"), publicKey.export({ type: "spki", format: "pem" }));
-  assert.equal(loadClientAssetsPublicKey(undefined, dir).asymmetricKeyType, "rsa");
+  const loaded = loadClientAssetsPublicKey(undefined, dir);
+  assert.equal(loaded.asymmetricKeyType, "rsa");
+  const fromLoaded = new DesktopClientAssets({ root: path.join(dir, "state"), builtinDir: dir, publicKey: loaded, appVersion: "1.9.0" });
+  await fromLoaded.initialize();
+  assert.equal(fromLoaded.configured, true);
   await writeFile(path.join(dir, "native", "client-assets-pubkey.pem"), privateKey.export({ type: "pkcs8", format: "pem" }));
   assert.equal(loadClientAssetsPublicKey(undefined, dir), undefined);
   const store = new DesktopClientAssets({ root: path.join(dir, "state"), builtinDir: dir, publicKey: "", appVersion: "1.9.0" });
