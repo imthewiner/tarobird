@@ -78,6 +78,15 @@ final class ClientAssetStore {
         }
     }
 
+    static String appVersionName(Context context) {
+        try {
+            PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            return info.versionName == null ? "" : info.versionName.trim();
+        } catch (PackageManager.NameNotFoundException error) {
+            return "";
+        }
+    }
+
     /** Treats absent, JSON null and legacy literal "null" as no value. */
     private static String optionalText(JSONObject object, String name) {
         Object value = object.opt(name);

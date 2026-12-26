@@ -4,7 +4,7 @@ import { isDesignDocumentURL } from './design-document.mjs';
 // Signed interface-bundle feed: only the fixed static channel endpoints are
 // reachable from the App renderer. Everything else stays offline.
 const CLIENT_ASSETS_FEED_ORIGINS = ['https://8790.test.dxkj.online', 'http://192.168.0.144:8790'];
-const CLIENT_ASSETS_FEED_PATH = /^\/client-assets\/(?:latest\.json|manifest\.json|manifest\.sig|client-assets-[A-Za-z0-9._-]+\.zip)$/;
+const CLIENT_ASSETS_FEED_PATH = /^\/client-assets\/(?:latest\.json|manifest(?:-(?:android|desktop))?\.json|manifest(?:-(?:android|desktop))?\.sig|client-assets-[A-Za-z0-9._-]+\.zip)$/;
 export function clientAssetsFeedURL(raw) {
   try {
     const url = new URL(raw);

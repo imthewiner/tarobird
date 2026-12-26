@@ -17,45 +17,65 @@ test.use({ serviceWorkers: "block" });
 const now = "2026-12-25T08:22:20.251Z";
 
 async function startBoard(): Promise<{ server: Server; baseUrl: string }> {
+  const tasks = [
+    { id: "T-0117", title: "外部任务显示验证", body: "把外部任务列表集成到桌面端，并用独立样式与对话区分。", result: "待最终验证", status: "doing", priority: 2, priorityLabel: "P2", device: "local-box", project: "portal", owner: "worker-a", attempts: 1, hidden: 0, tags: ["界面"], created_at: now, updated_at: now, claimed_at: now },
+    { id: "T-0118", title: "补一条外部任务说明", body: "补齐隐藏与恢复显示验证。", result: "", status: "todo", priority: 1, priorityLabel: "P1", device: "local-box", project: "portal", owner: "", attempts: 0, hidden: 0, tags: [], created_at: now, updated_at: now, claimed_at: "" },
+  ];
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    response.setHeader("content-type", "application/json");
-    if (url.pathname === "/api/devices") {
-      response.end(JSON.stringify([{ slug: "local-box", name: "本机", aliases: "local", note: "", local: 1 }]));
-      return;
-    }
-    if (url.pathname === "/api/projects") {
-      response.end(JSON.stringify([{ slug: "portal", name: "????", devices: ["local-box"], aliases: "tb" }]));
-      return;
-    }
-    if (url.pathname === "/api/tasks" && request.method === "GET") {
-      response.end(JSON.stringify({
-        tasks: [
-          { id: "T-0117", title: "外部任务显示验证", status: "doing", priority: 2, priorityLabel: "P2", device: "local-box", project: "portal", owner: "worker-a", attempts: 1, hidden: 0, tags: ["界面"], created_at: now, updated_at: now, claimed_at: now },
-          { id: "T-0118", title: "补一条外部任务说明", status: "todo", priority: 1, priorityLabel: "P1", device: "local-box", project: "portal", owner: "", attempts: 0, hidden: 0, tags: [], created_at: now, updated_at: now },
-        ],
-        stats: { total: 2, by_status: { doing: 1, todo: 1 }, hidden: 0, overdue: 0, bots: 1 },
-        runs: { "T-0117": { status: "running", bot: "worker-a", started_at: now, last_line: "shell 运行中", elapsed_seconds: 125, idle_seconds: 1, changed_count: 2, source: "client" } },
-      }));
-      return;
-    }
-    if (url.pathname === "/api/tasks/T-0117" && request.method === "GET") {
-      response.end(JSON.stringify({
-        id: "T-0117", title: "外部任务显示验证", body: "把外部任务列表集成到桌面端，并用独立样式与对话区分。", result: "待最终验证", priority: 2, priorityLabel: "P2", status: "doing", device: "local-box", project: "portal", owner: "worker-a", attempts: 1, hidden: 0, tags: ["界面"], created_at: now, updated_at: now, claimed_at: now,
-        events: [
-          { actor: "owner", action: "create", detail: "创建任务", at: now },
-          { actor: "worker-a", action: "progress", detail: "正在验证任务列表样式", at: now },
-        ],
-        events_total: 42, events_truncated: true,
-      }));
-      return;
-    }
-    if (url.pathname === "/api/tasks/T-0117/run" && request.method === "GET") {
-      response.end(JSON.stringify({ run: { status: "running", bot: "worker-a", last_line: "shell 运行中" }, alive: true, idle_seconds: 1, source: "client", tail: "读取任务…\nshell 运行中" }));
-      return;
-    }
-    response.statusCode = 404;
-    response.end("{}");
+    const method = request.method ?? "GET";
+    const chunks: Buffer[] = [];
+    request.on("data", chunk => chunks.push(chunk));
+    request.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const body = raw ? JSON.parse(raw) as Record<string, any> : undefined;
+      response.setHeader("content-type", "application/json");
+      if (url.pathname === "/api/devices") {
+        response.end(JSON.stringify([{ slug: "local-box", name: "本机", aliases: "local", note: "", local: 1 }]));
+        return;
+      }
+      if (url.pathname === "/api/projects") {
+        response.end(JSON.stringify([{ slug: "portal", name: "????", devices: ["local-box"], aliases: "tb" }]));
+        return;
+      }
+      if (url.pathname === "/api/tasks" && method === "GET") {
+        const includeHidden = url.searchParams.get("hidden") === "all";
+        const visible = includeHidden ? tasks : tasks.filter(task => !task.hidden);
+        const hidden = tasks.filter(task => task.hidden).length;
+        response.end(JSON.stringify({
+          tasks: visible,
+          stats: { total: visible.length, by_status: { doing: 1, todo: 1 }, hidden, overdue: 0, bots: 1 },
+          runs: { "T-0117": { status: "running", bot: "worker-a", started_at: now, last_line: "shell 运行中", elapsed_seconds: 125, idle_seconds: 1, changed_count: 2, source: "client" } },
+        }));
+        return;
+      }
+      const detailMatch = url.pathname.match(/^\/api\/tasks\/(T-0117|T-0118)$/);
+      if (detailMatch) {
+        const task = tasks.find(item => item.id === detailMatch[1])!;
+        if (method === "PATCH") {
+          if (typeof body?.hidden === "boolean") task.hidden = body.hidden ? 1 : 0;
+          response.end(JSON.stringify(task));
+          return;
+        }
+        if (method === "GET") {
+          response.end(JSON.stringify({
+            ...task,
+            events: [
+              { actor: "owner", action: "create", detail: "创建任务", at: now },
+              ...(task.id === "T-0117" ? [{ actor: "worker-a", action: "progress", detail: "正在验证任务列表样式", at: now }] : []),
+            ],
+            events_total: task.id === "T-0117" ? 42 : 1, events_truncated: task.id === "T-0117",
+          }));
+          return;
+        }
+      }
+      if (url.pathname === "/api/tasks/T-0117/run" && method === "GET") {
+        response.end(JSON.stringify({ run: { status: "running", bot: "worker-a", last_line: "shell 运行中" }, alive: true, idle_seconds: 1, source: "client", tail: "读取任务…\nshell 运行中" }));
+        return;
+      }
+      response.statusCode = 404;
+      response.end("{}");
+    });
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   return { server, baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
@@ -106,6 +126,7 @@ test("external task board lists tracker tasks separately and shows live progress
 
     await doingCard.click();
     await expect(dialog.getByRole("heading", { name: "外部任务显示验证", exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "隐藏任务", exact: true })).toBeDisabled();
     await expect(dialog).toContainText("实时进度");
     await expect(dialog).toContainText("读取任务…");
     await expect(dialog).toContainText("把外部任务列表集成到桌面端");
@@ -113,6 +134,21 @@ test("external task board lists tracker tasks separately and shows live progress
     await expect(dialog).toContainText("正在验证任务列表样式");
     await dialog.getByRole("button", { name: "返回任务列表" }).click();
     await expect(dialog.locator(".task-board-card")).toHaveCount(2);
+
+    // Hide from the detail view, find it again through "show hidden", then unhide.
+    await todoCard.click();
+    await expect(dialog.getByRole("heading", { name: "补一条外部任务说明", exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "隐藏任务", exact: true }).click();
+    await expect(dialog.locator(".task-board-hidden-badge")).toContainText("已隐藏");
+    await expect(dialog.getByRole("button", { name: "恢复显示", exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "返回任务列表" }).click();
+    await expect(dialog.locator(".task-board-card")).toHaveCount(1);
+    await dialog.getByRole("button", { name: "显示隐藏 1", exact: true }).click();
+    await expect(dialog.locator(".task-board-card")).toHaveCount(2);
+    await dialog.locator(".task-board-card").filter({ hasText: "补一条外部任务说明" }).click();
+    await dialog.getByRole("button", { name: "恢复显示", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: "隐藏任务", exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "返回任务列表" }).click();
 
     await dialog.getByRole("button", { name: "关闭外部任务", exact: true }).click();
     await expect(dialog).toBeHidden();

@@ -143,10 +143,10 @@ timeline. The composer maps status to owner actions:
 
 | Task status | UI actions | Host action → todolist mapping |
 | --- | --- | --- |
-| `review` | 提交并继续, 验收通过, 打回 (confirmed), 隐藏/恢复显示, 取消任务 (confirmed) | `answer{text}` → `POST /api/tasks/:id/answer`; `transition{done|reopen|cancelled, note?}` → `POST /api/tasks/:id/{done|reopen|cancelled}`; `update{hidden}` → `PATCH /api/tasks/:id` |
-| `doing` | 追加指令, 停止并放回, 停止并取消 (confirmed), 标记完成, 转待验收, 标记失败, 标记阻塞, 释放任务 | session mode: `interact{prompt, payload:{text}}` → `POST /api/tasks/:id/interact`; non-session fallback: `comment` then `stop{release}`; stop → `POST /api/tasks/:id/stop {mode}`; transitions → `POST /api/tasks/:id/{done|review|failed|blocked|release}` |
-| `todo` | 领取任务 (optional Bot), 隐藏/恢复显示, 取消任务 (confirmed) | `claim{bot?}` → `POST /api/tasks/:id/claim`; `update{hidden}`; `transition{cancelled}` |
-| `done` / `failed` / `blocked` / `cancelled` | 重开; 隐藏/恢复显示; failed/blocked also 取消任务 | `transition{reopen|cancelled}`; `update{hidden}` |
+| `review` | 提交并继续, 验收通过, 打回 (confirmed), 隐藏/恢复显示 (header + footer), 取消任务 (confirmed) | `answer{text}` → `POST /api/tasks/:id/answer`; `transition{done|reopen|cancelled, note?}` → `POST /api/tasks/:id/{done|reopen|cancelled}`; `update{hidden}` → `PATCH /api/tasks/:id` |
+| `doing` | 追加指令, 停止并放回, 停止并取消 (confirmed), 标记完成, 转待验收, 标记失败, 标记阻塞, 释放任务 (hide is disabled while a task runs) | session mode: `interact{prompt, payload:{text}}` → `POST /api/tasks/:id/interact`; non-session fallback: `comment` then `stop{release}`; stop → `POST /api/tasks/:id/stop {mode}`; transitions → `POST /api/tasks/:id/{done|review|failed|blocked|release}` |
+| `todo` | 领取任务 (optional Bot), 隐藏/恢复显示 (header + footer), 取消任务 (confirmed) | `claim{bot?}` → `POST /api/tasks/:id/claim`; `update{hidden}`; `transition{cancelled}` |
+| `done` / `failed` / `blocked` / `cancelled` | 重开; 隐藏/恢复显示 (header + footer); failed/blocked also 取消任务 | `transition{reopen|cancelled}`; `update{hidden}` |
 | All statuses | 附件上传/预览/下载/删除; 评论; 编辑任务 (control capability); 最近动态 | attachment routes; `comment{text}`; `update{patch}` → `PATCH /api/tasks/:id` |
 | Form / permission cards | submit answer; allow once / always / reject | `interact{form, payload:{formID, answer}}`; `interact{permission, payload:{requestID, decision}}` → `POST /api/tasks/:id/interact` |
 
@@ -173,7 +173,10 @@ cycle/interval, device, project, bot and tags when the Host advertises
 
 The board panel offers a `新建任务` form with title, body, priority, due date,
 extended edit fields when supported, optional attachments (uploaded sequentially
-after creation) and a show-hidden toggle; its detail view can open the same
+after creation) and a show-hidden toggle; its detail header also has hide/unhide
+when the Host supports task actions (disabled for a running task). The task
+conversation header exposes the same visibility toggle next to refresh, with the
+footer actions as a second access point. Its detail view can open the same
 actionable task conversation. Attachment downloads and uploads are bounded to
 20 MiB per file by the Host; the UI additionally limits a create batch to 20
 files and surfaces per-file failures without re-creating the task. Provider

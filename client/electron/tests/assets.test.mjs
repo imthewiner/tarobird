@@ -57,6 +57,10 @@ test('desktop interface feed allows only the fixed signed channel endpoints over
     'https://8790.test.dxkj.online/client-assets/latest.json',
     'https://8790.test.dxkj.online/client-assets/manifest.json',
     'https://8790.test.dxkj.online/client-assets/manifest.sig',
+    'https://8790.test.dxkj.online/client-assets/manifest-desktop.json',
+    'https://8790.test.dxkj.online/client-assets/manifest-desktop.sig',
+    'https://8790.test.dxkj.online/client-assets/manifest-android.json',
+    'https://8790.test.dxkj.online/client-assets/manifest-android.sig',
     'https://8790.test.dxkj.online/client-assets/client-assets-1.9.7.zip',
     'http://192.168.0.144:8790/client-assets/latest.json',
   ]) assert.equal(clientAssetsFeedURL(url), true, url);

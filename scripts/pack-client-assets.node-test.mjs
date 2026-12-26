@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, verify } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildBundle, bundleDigest, listFiles } from "./pack-client-assets.mjs";
+import { buildBundle, buildFeed, bundleDigest, listFiles } from "./pack-client-assets.mjs";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
@@ -73,12 +73,18 @@ test("rejects a dist without index.html", () => {
   assert.throws(() => buildBundle({ dist, version: "1.9.0", appId: "com.tarobot.client", key }), /dist_missing_index_html/);
 });
 
-test("desktop version bounds are included in the signed manifest", () => {
+test("desktop version bounds stay out of the Android feed entry", () => {
   const dist = fixture({ "index.html": "<html></html>" });
-  const built = buildBundle({ dist, version: "1.9.7", appId: "com.tarobot.client", key, minAppVersion: "1.9.0", maxAppVersion: "2.0.0" });
+  const built = buildBundle({ dist, version: "1.9.9", appId: "com.tarobot.client", key, minAppVersion: "1.9.0", maxAppVersion: "2.0.0", minAppVersionCode: 2026121301 });
   assert.equal(built.manifest.minAppVersion, "1.9.0");
   assert.equal(built.manifest.maxAppVersion, "2.0.0");
   assert.throws(() => buildBundle({ dist, version: "1.9.7", appId: "com.tarobot.client", key, minAppVersion: "1.9" }), /stable semantic version/);
+  const feed = buildFeed({ manifest: built.manifest, appId: "com.tarobot.client", appVersionCode: 2026122501, baseUrl: "https://example.test/client-assets", archiveName: "client-assets-1.9.9.zip" });
+  assert.equal(Object.hasOwn(feed.android, "minAppVersion"), false);
+  assert.equal(Object.hasOwn(feed.android, "maxAppVersion"), false);
+  assert.equal(feed.android.appVersionCode, 2026122501);
+  assert.equal(feed.desktop.minAppVersion, "1.9.0");
+  assert.equal(feed.desktop.maxAppVersion, "2.0.0");
 });
 
 test("file listing hashes match sha256 of the bytes", () => {

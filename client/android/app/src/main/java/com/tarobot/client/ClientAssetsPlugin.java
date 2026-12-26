@@ -36,6 +36,8 @@ public class ClientAssetsPlugin extends Plugin {
         PublicKey key = key();
         result.put("configured", key != null);
         result.put("appVersionCode", ClientAssetStore.appVersionCode(getContext()));
+        String versionName = ClientAssetStore.appVersionName(getContext());
+        if (!versionName.isEmpty()) result.put("appVersion", versionName);
         JSONObject active = ClientAssetStore.readActive(getContext());
         if (active != null) {
             result.put("activeVersion", active.optString("version", ""));

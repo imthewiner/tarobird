@@ -134,6 +134,27 @@ export function buildBundle(options) {
   return { manifest, manifestBytes, signature, zip, changed, removed, files };
 }
 
+export function buildFeed({ manifest, appId, appVersionCode, baseUrl, archiveName, notes = "" }) {
+  const common = {
+    version: manifest.version,
+    archive: `${baseUrl}/${archiveName}`, manifest: `${baseUrl}/manifest.json`, signature: `${baseUrl}/manifest.sig`,
+    digest: manifest.digest, baseVersion: manifest.baseVersion ?? null, notes,
+  };
+  // Semantic App-version bounds apply only to the Electron desktop shell. Keep
+  // them out of the Android feed entry: older Android shells lack appVersion
+  // and rejected any entry carrying minAppVersion as client_assets_invalid_feed.
+  const desktopBounds = {
+    ...(manifest.minAppVersion ? { minAppVersion: manifest.minAppVersion } : {}),
+    ...(manifest.maxAppVersion ? { maxAppVersion: manifest.maxAppVersion } : {}),
+  };
+  return {
+    format: FORMAT, appId,
+    android: { ...common, appVersionCode },
+    // The same complete/delta web bundle can be applied by the Electron shell.
+    desktop: { ...common, ...desktopBounds },
+  };
+}
+
 function arg(argv, name, fallback) {
   const at = argv.indexOf(`--${name}`);
   return at >= 0 && argv[at + 1] ? argv[at + 1] : fallback;
@@ -163,19 +184,7 @@ function main() {
   writeFileSync(join(out, "manifest.json"), built.manifestBytes);
   writeFileSync(join(out, "manifest.sig"), built.signature);
   const baseUrl = arg(argv, "base-url", "");
-  const common = {
-    version,
-    archive: `${baseUrl}/${archiveName}`, manifest: `${baseUrl}/manifest.json`, signature: `${baseUrl}/manifest.sig`,
-    digest: built.manifest.digest, baseVersion: built.manifest.baseVersion ?? null, notes: arg(argv, "notes", ""),
-    ...(built.manifest.minAppVersion ? { minAppVersion: built.manifest.minAppVersion } : {}),
-    ...(built.manifest.maxAppVersion ? { maxAppVersion: built.manifest.maxAppVersion } : {}),
-  };
-  const feed = {
-    format: FORMAT, appId,
-    android: { ...common, appVersionCode },
-    // The same complete/delta web bundle can be applied by the Electron shell.
-    desktop: { ...common },
-  };
+  const feed = buildFeed({ manifest: built.manifest, appId, appVersionCode, baseUrl, archiveName, notes: arg(argv, "notes", "") });
   writeFileSync(join(out, "latest.json"), `${JSON.stringify(feed, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify({
     version, files: built.files.length, uploaded: built.changed.length, removed: built.removed.length,

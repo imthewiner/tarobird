@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  Activity, AlertTriangle, Bot, CalendarClock, ChevronLeft, ChevronRight, CircleCheck, Clock3,
+  Activity, AlertTriangle, Bot, CalendarClock, ChevronLeft, ChevronRight, CircleCheck, Clock3, Eye, EyeOff,
   Folder, Inbox, Info, ListTodo, LoaderCircle, Monitor, Paperclip, Plus, RefreshCw, Search, Tag, Trash2, Upload,
 } from "lucide-react";
 import type {
@@ -70,6 +70,8 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
   const [detail, setDetail] = useState<TaskProviderTaskDetailResponse>();
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
+  const [visibilityBusy, setVisibilityBusy] = useState<string>();
+  const [visibilityError, setVisibilityError] = useState("");
   const listSeq = useRef(0);
   const listAbort = useRef<AbortController | undefined>(undefined);
   const detailSeq = useRef(0);
@@ -129,6 +131,8 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
     setSelected(undefined);
     setDetail(undefined);
     setDetailError("");
+    setVisibilityBusy(undefined);
+    setVisibilityError("");
     if (!online || !providerId) return;
     void loadTasks(providerId, false, showHidden);
     const timer = setInterval(() => {
@@ -170,6 +174,7 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
     setDetail(undefined);
     setDetailError("");
     setDetailLoading(false);
+    setVisibilityError("");
     if (!selected || !online) return;
     void loadDetail(selected.providerId, selected.id, false);
     const timer = setInterval(() => {
@@ -181,6 +186,24 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
       detailAbort.current?.abort();
     };
   }, [selected, online, connection, loadDetail]);
+
+  const toggleHidden = useCallback(async (provider: string, task: TaskProviderTask) => {
+    if (!actionsAvailable || !online || visibilityBusy) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
+    setVisibilityBusy(task.id);
+    setVisibilityError("");
+    try {
+      const updated = await sendProviderTaskAction(connection, provider, task.id, { type: "update", patch: { hidden: !task.hidden } }, controller.signal);
+      if (selected?.providerId === provider && selected.id === task.id) setDetail(updated);
+      await loadTasks(provider, true, showHidden);
+    } catch (error) {
+      setVisibilityError(controller.signal.aborted ? t("操作超时，请稍后重试。") : taskErrorText(error, "action"));
+    } finally {
+      clearTimeout(timer);
+      setVisibilityBusy(undefined);
+    }
+  }, [actionsAvailable, connection, loadTasks, online, selected, showHidden, visibilityBusy]);
 
   const filteredTasks = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -296,11 +319,21 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
         <div className="task-board-detail-head">
           <button type="button" className="task-board-back" onClick={() => setSelected(undefined)}><ChevronLeft size={16} aria-hidden="true"/>{t("返回任务列表")}</button>
           <span className="task-board-detail-actions">
+            {detail && actionsAvailable && <button type="button" className="task-board-hidden-toggle task-board-visibility-toggle"
+              disabled={visibilityBusy === detail.task.id || !online || detail.task.status === "doing"}
+              title={detail.task.status === "doing" ? t("正在执行，不能隐藏") : detail.task.hidden ? t("恢复显示") : t("隐藏任务")}
+              onClick={() => void toggleHidden(selected.providerId, detail.task)}>
+              {visibilityBusy === detail.task.id
+                ? <LoaderCircle size={14} className="spin" aria-hidden="true"/>
+                : detail.task.hidden ? <Eye size={14} aria-hidden="true"/> : <EyeOff size={14} aria-hidden="true"/>}
+              {detail.task.hidden ? t("恢复显示") : t("隐藏任务")}
+            </button>}
             {onOpenTask && actionsAvailable && <button type="button" className="task-board-open-conversation" onClick={() => onOpenTask({ providerId: selected.providerId, taskId: selected.id })}>{t("打开任务会话")}</button>}
             <button type="button" className="icon-button" aria-label={t("刷新任务详情")} title={t("刷新任务详情")} disabled={detailLoading || !online} onClick={() => void loadDetail(selected.providerId, selected.id, false)}><RefreshCw size={16} className={detailLoading ? "spin" : undefined}/></button>
           </span>
         </div>
         {detailError && <p className="task-board-error" role="alert"><AlertTriangle size={15} aria-hidden="true"/>{detailError}</p>}
+        {visibilityError && <p className="task-board-error" role="alert"><AlertTriangle size={15} aria-hidden="true"/>{visibilityError}</p>}
         {!online && <p className="task-board-error" role="alert"><AlertTriangle size={15} aria-hidden="true"/>{t("当前离线，暂时无法读取外部任务。")}</p>}
         {detailLoading && !detail && <p className="task-board-loading" role="status"><LoaderCircle size={16} className="spin" aria-hidden="true"/>{t("正在读取任务详情…")}</p>}
         {detail && <TaskDetail task={detail.task} events={detail.events} providerName={detail.providerName} locale={locale} attachmentsAvailable={attachmentsAvailable} controlAvailable={controlAvailable}/>}
@@ -323,6 +356,7 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
           </div>
         </header>
         {activeError && <p className="task-board-error" role="alert"><AlertTriangle size={15} aria-hidden="true"/>{activeError}</p>}
+        {visibilityError && <p className="task-board-error" role="alert"><AlertTriangle size={15} aria-hidden="true"/>{visibilityError}</p>}
         {createNotice && <p className="task-board-notice" role="status">{createNotice}</p>}
         {showSetupHint && <div className="task-board-empty">
           <span className="task-board-empty-icon"><Inbox size={26} aria-hidden="true"/></span>

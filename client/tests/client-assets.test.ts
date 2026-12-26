@@ -88,6 +88,14 @@ describe("selectCandidate", () => {
     expect(() => selectCandidate({ format: 1, appId: CLIENT_ASSETS_APP_ID, android: { ...entry, digest: "" } }, state())).toThrow(/invalid_feed/);
   });
 
+  it("ignores desktop semantic bounds on Android and inherits the APK version gate", () => {
+    const legacyAndroid = state({ appVersion: undefined, appVersionCode: 2026122501 });
+    const result = selectCandidate(parseFeed(feed({ version: "1.9.9", minAppVersion: "1.9.0", minAppVersionCode: 2026121301 })), legacyAndroid);
+    expect(result).toMatchObject({ ok: true, entry: { version: "1.9.9" } });
+    const tooOld = selectCandidate(parseFeed(feed({ version: "1.9.9", minAppVersion: "9.0.0", minAppVersionCode: 2026122600 })), legacyAndroid);
+    expect(tooOld).toEqual({ ok: false, reason: "client_assets_app_too_old" });
+  });
+
   it("selects the desktop entry on Electron and ignores Android version codes", () => {
     const first = selectCandidate(parseFeed(feed({ version: "1.9.6", minAppVersionCode: 9999999999 }, { version: "1.9.7" })), desktopState());
     expect(first).toMatchObject({ ok: true, entry: { version: "1.9.7" } });

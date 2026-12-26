@@ -504,10 +504,13 @@ test("external task attachments, editing, comments, visibility and creation work
     await view.getByRole("button", { name: "发表评论", exact: true }).click();
     await expectRecorded(harness.board, "/api/tasks/T-0124/comment", "POST", body => body.text === "补充说明");
 
-    // Hide and unhide.
-    await view.getByRole("button", { name: "隐藏任务", exact: true }).click();
+    // Hide from the always-visible header control, then unhide from the footer action.
+    const headerHide = view.getByRole("button", { name: "隐藏任务 T-0124", exact: true });
+    await expect(headerHide).toBeVisible();
+    await headerHide.click();
     await expect.poll(() => harness.board.requests.some(request => request.method === "PATCH" && request.path === "/api/tasks/T-0124" && request.body?.hidden === true)).toBe(true);
     await expect(view.locator(".etc-hidden-badge")).toContainText("已隐藏");
+    await expect(view.getByRole("button", { name: "恢复显示 T-0124", exact: true })).toBeVisible();
     await view.getByRole("button", { name: "恢复显示", exact: true }).click();
     await expect.poll(() => harness.board.requests.some(request => request.method === "PATCH" && request.path === "/api/tasks/T-0124" && request.body?.hidden === false)).toBe(true);
     await expect(view.locator(".etc-hidden-badge")).toHaveCount(0);
@@ -515,6 +518,7 @@ test("external task attachments, editing, comments, visibility and creation work
     // Doing state transition action.
     await view.getByRole("button", { name: "返回会话列表", exact: true }).click();
     await section.locator('.external-task-row[data-task-id="T-0120"]').click();
+    await expect(view.getByRole("button", { name: "正在执行，不能隐藏 T-0120", exact: true })).toBeDisabled();
     await view.getByRole("button", { name: "标记阻塞", exact: true }).click();
     await expectRecorded(harness.board, "/api/tasks/T-0120/blocked", "POST", () => true);
     await expect(view.locator(".etc-status")).toContainText("受阻");

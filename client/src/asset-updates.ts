@@ -103,7 +103,10 @@ export function selectCandidate(feed: ClientAssetsFeed, state: ClientAssetsState
       return { ok: false, reason: "client_assets_app_too_new" };
     }
   }
-  if (entry.minAppVersion !== undefined || entry.maxAppVersion !== undefined) {
+  // Semantic App-version bounds belong to the Electron desktop shell. Android
+  // gates against its numeric APK version code above and must ignore these
+  // desktop-only fields; older Android shells also do not report appVersion.
+  if (platform === "desktop" && (entry.minAppVersion !== undefined || entry.maxAppVersion !== undefined)) {
     const installed = state.appVersion && semverParts(state.appVersion);
     const min = entry.minAppVersion === undefined ? undefined : semverParts(entry.minAppVersion);
     const max = entry.maxAppVersion === undefined ? undefined : semverParts(entry.maxAppVersion);

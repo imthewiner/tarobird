@@ -59,8 +59,12 @@ A bundle is one zip archive plus one manifest:
 packer, the TypeScript controller, the Android verifier and the Electron verifier
 all use that exact byte layout.
 
-`latest.json` has the same feed entry under both `android` and `desktop`. Both shells
-apply the same archive and manifest; each verifies only its own platform gates.
+`latest.json` carries the platform entries. Both shells read the same signed
+manifest format; each verifies only its own platform gates. Semantic
+`minAppVersion` / `maxAppVersion` bounds apply only to the desktop feed entry:
+legacy Android shells do not report `appVersion` and would otherwise reject the
+whole feed as `client_assets_invalid_feed`. Android uses its numeric APK version
+code gates and the native plugin also reports `appVersion` for newer builds.
 
 ## Verification (device side)
 
@@ -183,7 +187,9 @@ Release flow for the web layer:
 4. If Android and desktop retain different bases, pack each platform against its own
    retained manifest, publish platform-suffixed archives and manifests
    (`manifest-android.json`, `manifest-desktop.json`, matching `.sig` files) and point
-   each `latest.json` entry at its own archive/manifest/signature. A device that
+   each `latest.json` entry at its own archive/manifest/signature. Keep the desktop
+   entry on `manifest.json` / `manifest.sig` when already-installed Electron shells
+   must update too; newer shells also allow the suffixed manifest names. A device that
    rejects a manual check because it is already current now shows
    "Interface is up to date" in the settings panel instead of staying silent.
 

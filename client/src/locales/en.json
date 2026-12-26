@@ -8464,6 +8464,7 @@
   "先写答复或上传附件。": "Write a reply or upload an attachment first.",
   "恢复显示": "Unhide",
   "隐藏任务": "Hide task",
+  "正在执行，不能隐藏": "Cannot hide while the task is running",
   "标记完成": "Mark done",
   "转待验收": "Move to review",
   "标记失败": "Mark failed",

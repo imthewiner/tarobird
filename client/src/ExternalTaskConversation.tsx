@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, ArrowLeft, Bot, ChevronRight, CircleStop, Clock3, Download, ExternalLink, Eye, FileText, Folder,
+  AlertTriangle, ArrowLeft, Bot, ChevronRight, CircleStop, Clock3, Download, ExternalLink, Eye, EyeOff, FileText, Folder,
   Image as ImageIcon, ListTodo, LoaderCircle, MessageSquare, Monitor, Paperclip, Pencil, Play, RefreshCw, RotateCcw,
   Send, Trash2, Upload,
 } from "lucide-react";
@@ -518,6 +518,13 @@ export function ExternalTaskConversation({ connection, providerId, taskId, actio
       </div>
       <div className="etc-header-actions">
         {run?.waitingInput && <span className="etc-waiting" role="status"><i aria-hidden="true"/>{t("等待输入")}</span>}
+        {actionsAvailable && task && <button type="button" className="etc-icon-button etc-visibility-button"
+          aria-label={`${status === "doing" ? t("正在执行，不能隐藏") : task.hidden ? t("恢复显示") : t("隐藏任务")} ${task.id}`}
+          title={status === "doing" ? t("正在执行，不能隐藏") : task.hidden ? t("恢复显示") : t("隐藏任务")}
+          disabled={actionDisabled || busy === "hidden" || status === "doing"}
+          onClick={() => runAction("hidden", { type: "update", patch: { hidden: !task.hidden } })}>
+          {busy === "hidden" ? <LoaderCircle size={16} className="spin" aria-hidden="true"/> : task.hidden ? <Eye size={16} aria-hidden="true"/> : <EyeOff size={16} aria-hidden="true"/>}
+        </button>}
         <button type="button" className="etc-icon-button" aria-label={t("刷新任务")} title={t("刷新任务")} disabled={loading || !online} onClick={() => void loadAll(false)}>
           <RefreshCw size={16} className={loading ? "spin" : undefined} aria-hidden="true"/>
         </button>

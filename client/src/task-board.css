@@ -368,6 +368,10 @@
 .task-board-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .task-board-hidden-toggle { min-height: 32px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 12px; }
 .task-board-hidden-toggle[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.task-board-visibility-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text); }
+.task-board-visibility-toggle:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface); }
+.task-board-visibility-toggle:disabled { opacity: .55; cursor: default; }
+.task-board-visibility-toggle svg { flex: none; }
 .task-board-detail-actions { display: inline-flex; align-items: center; gap: 6px; }
 .task-board-open-conversation { min-height: 32px; padding: 4px 11px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent); color: var(--bg); font-size: 12px; font-weight: 600; }
 .task-board-hidden-badge { display: inline-flex; align-items: center; padding: 1px 7px; border: 1px dashed var(--border-strong); border-radius: 999px; color: var(--muted); font-size: 10.5px; font-weight: 600; }
