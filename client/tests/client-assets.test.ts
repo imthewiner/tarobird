@@ -5,6 +5,7 @@ import {
   archiveName,
   parseFeed,
   selectCandidate,
+  type ClientAssetsDependencies,
   type ClientAssetsFeedEntry,
   type ClientAssetsState,
 } from "../src/asset-updates.js";
@@ -37,7 +38,7 @@ const desktopState = (overrides: Partial<ClientAssetsState> = {}): ClientAssetsS
   platform: "desktop", appVersion: "1.9.0", appVersionCode: 0, ...overrides,
 });
 
-function dependencies(overrides: Record<string, unknown> = {}) {
+function dependencies(overrides: Partial<ClientAssetsDependencies> = {}): ClientAssetsDependencies {
   const native = {
     status: vi.fn(async () => state()),
     writeArchive: vi.fn(async () => ({ ok: true, path: "/data/user/0/app/cache/client-assets/x.zip" })),
@@ -52,7 +53,7 @@ function dependencies(overrides: Record<string, unknown> = {}) {
     fetchBytes: vi.fn(async () => new Uint8Array([1, 2, 3])),
     toBase64: vi.fn(() => "AQID"),
     ...overrides,
-  } as never;
+  };
 }
 
 describe("parseFeed", () => {
