@@ -398,6 +398,47 @@
 }
 .task-board-create-form textarea { resize: vertical; }
 .task-board-create-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 10px; }
+.task-board-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--muted); font-size: 11.5px; }
+.task-board-combo { position: relative; min-width: 0; }
+.task-board-combo-control { position: relative; display: flex; align-items: center; }
+.task-board-combo-control > svg { position: absolute; right: 9px; color: var(--muted); pointer-events: none; transition: transform .15s ease; }
+.task-board-combo-control > svg.is-open { transform: rotate(180deg); }
+.task-board-create-form .task-board-combo-control input:not([type="file"]) { padding-right: 30px; }
+.task-board-combo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 4px;
+  max-height: 210px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .12);
+}
+.task-board-combo-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.task-board-combo-option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-board-combo-option small { flex: none; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10.5px; }
+.task-board-combo-option:hover, .task-board-combo-option.is-active { background: var(--surface); }
+.task-board-combo-option.is-selected { background: var(--selected); }
+.task-board-combo-empty { margin: 0; padding: 8px; color: var(--muted); font-size: 12px; }
 .task-board-create-files { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .task-board-create-files-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .task-board-create-files-head small { color: var(--muted); font-size: 11px; }

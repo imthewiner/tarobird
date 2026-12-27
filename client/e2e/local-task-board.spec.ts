@@ -149,7 +149,7 @@ test("unpaired desktop and phone clients can configure, list and publish tasks d
     await expect(dialog.locator(".task-board-card").filter({ hasText: "离线发布任务" })).toBeVisible();
 
     // The same device-local source is available in a phone-width page.
-    const phoneContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "zh-CN" });
+    const phoneContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "zh-CN", hasTouch: true });
     const phone = await phoneContext.newPage();
     try {
       await phone.goto(hub.url);
@@ -164,6 +164,27 @@ test("unpaired desktop and phone clients can configure, list and publish tasks d
       await phoneDialog.getByLabel("令牌", { exact: true }).fill("board-token");
       await phoneDialog.getByRole("button", { name: "保存", exact: true }).click();
       await expect(phoneDialog.locator(".task-board-card").filter({ hasText: "手机端离线发任务" })).toBeVisible();
+
+      // Selecting a device or project from the phone dropdown must fill the
+      // input and reach the dispatched task payload.
+      await phoneDialog.getByRole("button", { name: "新建任务", exact: true }).click();
+      await phoneDialog.getByLabel("标题", { exact: true }).fill("手机选择目标发布");
+      const deviceInput = phoneDialog.getByRole("combobox", { name: "设备", exact: true });
+      await deviceInput.click();
+      await expect(deviceInput).toHaveAttribute("aria-expanded", "true");
+      await expect(phoneDialog.getByRole("option", { name: /本机/ })).toBeVisible();
+      await phoneDialog.getByRole("option", { name: /本机/ }).tap();
+      await expect(deviceInput).toHaveValue("local-box");
+      const projectInput = phoneDialog.getByRole("combobox", { name: "项目", exact: true });
+      await projectInput.click();
+      await phoneDialog.getByRole("option", { name: /门户/ }).tap();
+      await expect(projectInput).toHaveValue("portal");
+      await expect(deviceInput).toHaveValue("local-box");
+      await phoneDialog.getByRole("button", { name: "创建任务", exact: true }).click();
+      await expect(phoneDialog).toContainText("已创建任务");
+      await expect(phoneDialog.locator(".task-board-card").filter({ hasText: "手机选择目标发布" })).toContainText("local-box");
+      expect(board.requests.find(request => request.method === "POST" && request.path === "/api/tasks" && request.body?.title === "手机选择目标发布")?.body)
+        .toMatchObject({ title: "手机选择目标发布", device: "local-box", project: "portal" });
     } finally {
       await phoneContext.close();
     }

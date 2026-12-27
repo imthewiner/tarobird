@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  Activity, AlertTriangle, Bot, CalendarClock, ChevronLeft, ChevronRight, CircleCheck, Clock3, Eye, EyeOff,
+  Activity, AlertTriangle, Bot, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, Clock3, Eye, EyeOff,
   Folder, Inbox, Info, ListTodo, LoaderCircle, Monitor, Paperclip, Plus, RefreshCw, Search, Tag, Trash2, Upload,
 } from "lucide-react";
 import type {
   TaskProviderCatalog, TaskProviderEvent, TaskProviderTask, TaskProviderTaskDetail,
-  TaskProviderTaskDetailResponse, TaskProviderTasks,
+  TaskProviderTaskDetailResponse, TaskProviderTasks, TaskTarget,
 } from "../../src/client-protocol/task-providers.js";
 import type { TaskTransport } from "./task-transport.js";
 import { CreationDialog } from "./CreationDialog.js";
@@ -37,6 +37,103 @@ function cycleLabel(value: string): string {
     case "once": return t("单次");
     default: return value;
   }
+}
+
+/** A DOM suggestion list instead of `<datalist>`: mobile WebViews either ignore
+ * datalist or show suggestions without writing the picked value back to the
+ * input. Tapping an option here always fills the field and keeps free entry. */
+function TaskTargetField({ id, name, label, placeholder, options, disabled }: {
+  id: string;
+  name: string;
+  label: string;
+  placeholder: string;
+  options: readonly TaskTarget[];
+  disabled?: boolean;
+}) {
+  const [value, setValue] = useState("");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const input = useRef<HTMLInputElement>(null);
+  const closeTimer = useRef<number | undefined>(undefined);
+  const suppressOpen = useRef(false);
+  const listId = `${id}-list`;
+  const query = value.trim().toLowerCase();
+  const selectedSlug = options.some(option => option.slug.toLowerCase() === query) ? query : "";
+  const matches = useMemo(() => !query || selectedSlug ? options : options.filter(option =>
+    option.slug.toLowerCase().includes(query)
+    || option.name.toLowerCase().includes(query)
+    || option.aliases.some(alias => alias.toLowerCase().includes(query))), [options, query, selectedSlug]);
+  useEffect(() => () => { if (closeTimer.current !== undefined) window.clearTimeout(closeTimer.current); }, []);
+  useEffect(() => { setActive(-1); }, [value, options]);
+  const cancelClose = () => {
+    if (closeTimer.current === undefined) return;
+    window.clearTimeout(closeTimer.current);
+    closeTimer.current = undefined;
+  };
+  const openList = () => {
+    cancelClose();
+    if (!disabled) setOpen(true);
+  };
+  const closeList = () => {
+    cancelClose();
+    setOpen(false);
+    setActive(-1);
+  };
+  const pick = (option: TaskTarget) => {
+    cancelClose();
+    setValue(option.slug);
+    setOpen(false);
+    setActive(-1);
+    suppressOpen.current = true;
+    input.current?.focus();
+    suppressOpen.current = false;
+  };
+  const move = (step: number) => {
+    if (!options.length) return;
+    openList();
+    setActive(current => {
+      if (!matches.length) return -1;
+      if (current < 0) return step > 0 ? 0 : matches.length - 1;
+      return (current + step + matches.length) % matches.length;
+    });
+  };
+  return <div className="task-board-field">
+    <label htmlFor={id}>{label}</label>
+    <div className="task-board-combo" onBlur={event => {
+      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+      closeTimer.current = window.setTimeout(() => { setOpen(false); setActive(-1); }, 250);
+    }}>
+      <div className="task-board-combo-control">
+        <input ref={input} id={id} name={name} type="text" value={value} maxLength={120} disabled={disabled}
+          role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list"
+          aria-activedescendant={open && active >= 0 && matches[active] ? `${listId}-${active}` : undefined}
+          placeholder={placeholder} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+          onChange={event => { setValue(event.target.value); openList(); }}
+          onFocus={() => { if (!suppressOpen.current) openList(); }}
+          onClick={openList}
+          onKeyDown={event => {
+            if (event.key === "ArrowDown") { event.preventDefault(); move(1); }
+            else if (event.key === "ArrowUp") { event.preventDefault(); move(-1); }
+            else if (event.key === "Enter" && open && active >= 0 && matches[active]) { event.preventDefault(); pick(matches[active]!); }
+            else if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); closeList(); }
+            else if (event.key === "Tab") closeList();
+          }}/>
+        <ChevronDown size={15} aria-hidden="true" className={open ? "is-open" : undefined}/>
+      </div>
+      {open && <div id={listId} role="listbox" aria-label={label} className="task-board-combo-list">
+        {matches.length ? matches.map((option, index) => {
+          const selected = option.slug.toLowerCase() === selectedSlug;
+          const display = option.name && option.name !== option.slug ? option.name : option.slug;
+          return <button key={option.slug} id={`${listId}-${index}`} type="button" role="option" aria-selected={selected}
+            className={`task-board-combo-option${index === active ? " is-active" : ""}${selected ? " is-selected" : ""}`}
+            onPointerDown={cancelClose} onMouseDown={cancelClose} onMouseEnter={() => setActive(index)}
+            onClick={() => pick(option)}>
+            <span>{display}</span>{display !== option.slug && <small>{option.slug}</small>}
+          </button>;
+        }) : <p className="task-board-combo-empty">{t("无匹配项")}</p>}
+      </div>}
+    </div>
+  </div>;
 }
 
 export function TaskBoardPanel({ connection, close, actionsAvailable = false, attachmentsAvailable = false, controlAvailable = false, localProvider = false, onOpenTask, onLocalProviderSaved }: {
@@ -430,14 +527,8 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
                 <input name="cycleInterval" type="number" min={0} max={3650} defaultValue={0} disabled={createBusy}/>
               </label>
             </>}
-            <label>{t("设备")}
-              <input name="device" maxLength={120} list="task-board-create-devices" disabled={createBusy}/>
-            </label>
-            <datalist id="task-board-create-devices">{catalog?.devices.map(device => <option key={device.slug} value={device.slug}>{device.name}</option>)}</datalist>
-            <label>{t("项目")}
-              <input name="project" maxLength={120} list="task-board-create-projects" disabled={createBusy}/>
-            </label>
-            <datalist id="task-board-create-projects">{catalog?.projects.map(project => <option key={project.slug} value={project.slug}>{project.name}</option>)}</datalist>
+            <TaskTargetField id="task-board-create-device" name="device" label={t("设备")} placeholder={t("选择或输入设备")} options={catalog?.devices ?? []} disabled={createBusy}/>
+            <TaskTargetField id="task-board-create-project" name="project" label={t("项目")} placeholder={t("选择或输入项目")} options={catalog?.projects ?? []} disabled={createBusy}/>
             <label>{t("执行 Bot")}
               <input name="bot" maxLength={64} disabled={createBusy}/>
             </label>
