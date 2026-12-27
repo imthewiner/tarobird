@@ -164,8 +164,10 @@ address; bundle URLs are absolute and always follow whichever feed answered.
   - Android: the feed origins in `client/scripts/mobile-csp.mjs` (`connect-src`) and
     cleartext for the LAN host in `android/.../res/xml/network_security_config.xml`.
   - Electron: the same two origins in `APP_CSP` (`assets.mjs`), plus the fixed
-    `/client-assets/*` GET/HEAD/OPTIONS endpoint allowlist in `security.mjs`. Other
-    external renderer requests remain cancelled.
+    `/client-assets/*` GET/HEAD/OPTIONS endpoint allowlist in `security.mjs`. Public
+    HTTPS task-provider API calls from the trusted main frame are separately
+    allowed for device-local offline task sources; all other external renderer
+    requests remain cancelled. See [task providers](../task-providers.md#device-local-direct-provider-host-independent).
 - Static files live on `srv-deepin-97` in the publisher-owned `tarobird/client-assets`
   directory, served on port 8790 by a small `http.server` wrapper that cron restarts
   at boot. The proxy mapping is what publishes that port to

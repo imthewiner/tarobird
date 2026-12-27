@@ -282,7 +282,7 @@
       "id": "deepseek-harness-plugin",
       "name": "deepseek-harness-plugin",
       "category": "vendored",
-      "repository": "https://github.com/cloveric/tarobird",
+      "repository": "https://github.com/imthewiner/tarobird",
       "version": "workspace",
       "license": "MIT",
       "licenseFile": "deepseek-harness-plugin/LICENSE",

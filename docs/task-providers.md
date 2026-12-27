@@ -132,12 +132,22 @@ is therefore stored on the device rather than only in the Host state file;
 Host-managed provider tokens still never leave the Host. The local transport
 uses the same `TaskTransport` surface and `/api/task-providers*` route shapes,
 supports catalog, dispatch, task list/detail/run, actions and attachments, and
-keeps bounded read snapshots (catalog, task list, task detail, run) in the
+sends `client_request_id` on task creation so the board's own idempotency also
+covers a dropped response; keeps bounded read snapshots (catalog, task list, task detail, run) in the
 `tarobird-local-task-cache` IndexedDB database. When the board is unreachable,
 those cached reads remain visible with their original `fetchedAt` time and the
 catalog marks the provider unreachable; writes still fail with
 `task_provider_unreachable`/`task_provider_timeout` until the board is
 reachable again (there is no offline write queue).
+
+Shell network policy follows the same device-local source: mobile `connect-src`
+and the Tauri CSP allow public HTTPS task-provider calls, and the Electron main
+frame allows public HTTPS task-provider API requests while keeping cookies and
+unrelated external requests blocked (see `client/electron/security.mjs` and its
+tests). Older Electron shell binaries retain their previous allowlist and need a
+new desktop build before direct desktop calls work; the mobile interface bundle
+already runs under the permissive production base policy. The CLI is unchanged:
+it uses the Host task-provider API independent of App connectivity.
 
 The external task board reads only; publishing continues to use `@` or `/task`
 in a direct chat. Tasks are rendered as status-railed cards with priority,

@@ -111,7 +111,9 @@ describe("device-local task provider", () => {
     expect(first).toMatchObject({ providerId: "local", taskId: "T-0134", duplicate: false });
     const again = await localTaskRequest<any>("/api/task-providers/dispatch", { method: "POST", body: JSON.stringify(input) });
     expect(again).toMatchObject({ taskId: "T-0134", duplicate: true });
-    expect(requests.filter(entry => entry.method === "POST" && entry.path === "/api/tasks")).toHaveLength(1);
+    const creates = requests.filter(entry => entry.method === "POST" && entry.path === "/api/tasks");
+    expect(creates).toHaveLength(1);
+    expect(creates[0]?.body).toMatchObject({ client_request_id: "send-1" });
     await expect(localTaskRequest("/api/task-providers/dispatch", { method: "POST", body: JSON.stringify({ ...input, title: "改过的标题" }) }))
       .rejects.toMatchObject({ code: "task_request_conflict" });
 

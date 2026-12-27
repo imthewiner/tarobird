@@ -849,6 +849,7 @@ export async function localTaskRequest<T = unknown>(route: string, init: Request
         ...(input.device ? { device: input.device } : {}),
         ...(input.project ? { project: input.project } : {}),
         ...(input.bot ? { bot: input.bot } : {}),
+        client_request_id: input.requestId,
       },
     });
     if (!isRecord(payload)) throw new HubHttpError(502, "task_dispatch_failed");

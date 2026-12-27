@@ -34,6 +34,20 @@ export function localHost(name) {
   if (v4) { const a = Number(v4[1]), b = Number(v4[2]); return a === 0 || a === 10 || a === 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 100 && b >= 64 && b <= 127 || a >= 224; }
   return host.includes(':') && (host === '::1' || host === '::' || /^f[cd]|^fe[89ab]|^::ffff:/.test(host));
 }
+/** Only the trusted App main document can call a user-configured public HTTPS
+ * task provider directly while its Host is offline. */
+export function taskProviderRequest(details) {
+  try {
+    if (!['xhr', 'fetch'].includes(String(details?.resourceType ?? ''))) return false;
+    const method = String(details?.method ?? 'GET').toUpperCase();
+    if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(method)) return false;
+    const url = new URL(details.url);
+    if (url.protocol !== 'https:' || url.username || url.password || localHost(url.hostname)) return false;
+    if (CLIENT_ASSETS_FEED_ORIGINS.includes(url.origin)) return false;
+    const frame = details.frame;
+    return !!frame && !frame.parent && isEntryURL(frame.url);
+  } catch { return false; }
+}
 export function widgetNetworkURL(raw) {
   try { const url = new URL(raw); return ['https:', 'wss:'].includes(url.protocol) && !url.username && !url.password && !localHost(url.hostname); } catch { return false; }
 }
@@ -101,17 +115,25 @@ export function secureSession(session, { owns = () => false, systemPreferences, 
   });
   session.setDevicePermissionHandler(() => false);
   session.on('will-download', event => event.preventDefault());
-  // Widgets have no network (1.5.1 policy, restored 2026-11-23): every request that is not one of the App's own
-  // resources or an installed plugin's own guest frame is cancelled here, outside the page. widgetNetworkRequest
-  // above is kept, unused, for a later design.
+  // Task providers configured for offline device access are user-selected public
+  // HTTPS endpoints. Only the trusted App document may call them, and only for
+  // API requests (never subframes, images or untrusted frames).
+  // Widgets have no network (1.5.1 policy, restored 2026-11-23): every request
+  // that is not one of the App's own resources, an installed plugin's own guest
+  // frame, the signed asset feed or a configured task-provider request is
+  // cancelled here, outside the page.
   session.webRequest.onBeforeRequest((details, callback) => {
     const feedRequest = ['GET', 'HEAD', 'OPTIONS'].includes(String(details.method ?? 'GET').toUpperCase()) && clientAssetsFeedURL(details.url);
-    callback({ cancel: !internalResource(details.url) && !pluginNetworkRequest(details) && !feedRequest });
+    callback({ cancel: !internalResource(details.url) && !pluginNetworkRequest(details) && !feedRequest && !taskProviderRequest(details) });
   });
-  // Widget requests never carry or receive cookies or HTTP credentials. Every
-  // allowed external request is a widget request, but its frame can detach
-  // after onBeforeRequest (details.frame becomes null), so strip by URL alone.
-  session.webRequest.onBeforeSendHeaders((details, callback) => callback(!internalResource(details.url) ? { requestHeaders: withoutHeaders(details.requestHeaders, /^(?:cookie|authorization|proxy-authorization)$/i) } : {}));
+  // Widget requests never carry or receive cookies or HTTP credentials. Task
+  // provider direct calls keep only their configured bearer token; cookies and
+  // proxy credentials are still stripped from every non-internal request.
+  session.webRequest.onBeforeSendHeaders((details, callback) => {
+    if (internalResource(details.url)) { callback({}); return; }
+    const strip = taskProviderRequest(details) ? /^(?:cookie|proxy-authorization)$/i : /^(?:cookie|authorization|proxy-authorization)$/i;
+    callback({ requestHeaders: withoutHeaders(details.requestHeaders, strip) });
+  });
   session.webRequest.onHeadersReceived((details, callback) => callback(!internalResource(details.url) ? { responseHeaders: withoutHeaders(details.responseHeaders, /^set-cookie2?$/i) } : {}));
 }
 

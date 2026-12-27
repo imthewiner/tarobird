@@ -53,7 +53,7 @@ describe("task providers", () => {
 
   it("posts one task and answers a retry with the same task", async () => {
     const tasks = vi.fn(async (body: unknown) => {
-      expect(body).toMatchObject({ title: "把 todolist 部署到 97", device: "srv-deepin-97", project: "tarobird", priority: "P2" });
+      expect(body).toMatchObject({ title: "把 todolist 部署到 97", device: "srv-deepin-97", project: "tarobird", priority: "P2", client_request_id: "send-1" });
       return new Response(JSON.stringify({ id: "T-0101" }), { status: 200 });
     });
     vi.stubGlobal("fetch", board({ tasks }));

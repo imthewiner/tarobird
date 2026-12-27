@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { assetPath, assetHandler, APP_CSP, PLUGIN_CSP } from '../assets.mjs';
 import { developmentPaths, isolatedRoot } from '../isolation.mjs';
-import { internalResource, pluginNetworkRequest, secureContents, secureSession, secureWebPreferences, widgetNetworkRequest, clientAssetsFeedURL } from '../security.mjs';
+import { internalResource, pluginNetworkRequest, secureContents, secureSession, secureWebPreferences, widgetNetworkRequest, clientAssetsFeedURL, taskProviderRequest } from '../security.mjs';
 import { EventEmitter } from 'node:events';
 
 async function fixture(t) {
@@ -82,6 +82,30 @@ test('desktop interface feed allows only the fixed signed channel endpoints over
   session.network({ ...feed, method: 'OPTIONS' }, result => assert.deepEqual(result, { cancel: false }));
   session.network({ ...feed, method: 'POST' }, result => assert.deepEqual(result, { cancel: true }));
   session.network({ ...feed, url: 'https://8790.test.dxkj.online/other' }, result => assert.deepEqual(result, { cancel: true }));
+});
+
+test('desktop direct task-provider calls allow only trusted main-frame public HTTPS API requests', () => {
+  const app = { url: 'tarobot://app/index.html', parent: null };
+  const provider = { url: 'https://aitodo.example/api/tasks?limit=5', method: 'GET', resourceType: 'xhr', frame: app };
+  assert.equal(taskProviderRequest(provider), true);
+  for (const method of ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS']) assert.equal(taskProviderRequest({ ...provider, method }), true, method);
+  assert.equal(taskProviderRequest({ ...provider, resourceType: 'fetch', method: 'POST' }), true);
+  for (const url of ['http://aitodo.example/api/tasks', 'https://127.0.0.1/api/tasks', 'https://192.168.1.2/api/tasks', 'https://user:pw@aitodo.example/api/tasks']) assert.equal(taskProviderRequest({ ...provider, url }), false, url);
+  for (const resourceType of ['image', 'script', 'subFrame', 'mainFrame', 'webSocket']) assert.equal(taskProviderRequest({ ...provider, resourceType }), false, resourceType);
+  assert.equal(taskProviderRequest({ ...provider, frame: { url: 'tarobot://app/index.html', parent: app } }), false);
+  assert.equal(taskProviderRequest({ ...provider, frame: { url: 'tarobot-widget://sandbox/widget-sandbox.html', parent: null } }), false);
+  assert.equal(taskProviderRequest({ ...provider, frame: null }), false);
+  const session = new EventEmitter(); Object.assign(session, {
+    setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
+    webRequest: { onBeforeRequest: fn => session.network = fn, onBeforeSendHeaders: fn => session.send = fn, onHeadersReceived: fn => session.receive = fn },
+  });
+  secureSession(session);
+  session.network(provider, result => assert.deepEqual(result, { cancel: false }));
+  session.network({ ...provider, resourceType: 'image' }, result => assert.deepEqual(result, { cancel: true }));
+  session.send({ ...provider, requestHeaders: { Cookie: 'a=1', Authorization: 'Bearer provider-token', Accept: 'application/json' } }, result =>
+    assert.deepEqual(result, { requestHeaders: { Authorization: 'Bearer provider-token', Accept: 'application/json' } }));
+  session.send({ ...provider, resourceType: 'image', requestHeaders: { Cookie: 'a=1', Authorization: 'Bearer provider-token' } }, result =>
+    assert.deepEqual(result, { requestHeaders: {} }));
 });
 
 test('module workers use JavaScript MIME under nosniff', async t => {

@@ -422,6 +422,7 @@ const todolist: TaskProviderAdapter = {
         ...(input.device ? { device: input.device } : {}),
         ...(input.project ? { project: input.project } : {}),
         ...(input.bot ? { bot: input.bot } : {}),
+        client_request_id: input.requestId,
       },
     });
     if (!payload || typeof payload !== "object") throw new HubError("task_dispatch_failed", 502);
