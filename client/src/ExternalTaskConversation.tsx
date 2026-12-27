@@ -10,7 +10,7 @@ import type {
   TaskProviderRunDetail, TaskProviderTaskDetail, TaskProviderTaskDetailResponse, TaskProviderTaskPatch,
   TaskProviderTaskRunResponse, TaskProviderTranscriptPart,
 } from "../../src/client-protocol/task-providers.js";
-import type { HubConnection } from "./connection.js";
+import type { TaskTransport } from "./task-transport.js";
 import { CreationDialog } from "./CreationDialog.js";
 import { t, useLocale } from "./i18n.js";
 import { MarkdownText } from "./MarkdownText.js";
@@ -94,7 +94,7 @@ type PermissionData = {
  * native conversations, never exposes provider tokens and never calls the
  * native message.send path. All writes go through the Host action proxy. */
 export function ExternalTaskConversation({ connection, providerId, taskId, actionsAvailable, attachmentsAvailable = false, controlAvailable = false, online, readOnly, visible = true, phone = false, onBack, onChanged, onOpenBoard }: {
-  connection: HubConnection;
+  connection: TaskTransport;
   providerId: string;
   taskId: string;
   actionsAvailable: boolean;

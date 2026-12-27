@@ -375,6 +375,7 @@ describe("task providers", () => {
       return new Response("{}", { status: 404 });
     }));
     expect(SERVER_CAPABILITIES).toContain("tasks.providers.actions.v1");
+    expect(SERVER_CAPABILITIES).toContain("tasks.providers.mirror.v1");
     const root = await mkdtemp(path.join(os.tmpdir(), "task-routes-"));
     const hub = await HubServer.start({ stateDir: root });
     const device = testDevice("route-device");
@@ -392,6 +393,13 @@ describe("task providers", () => {
     try {
       const settings = await api("/api/task-providers/settings", { method: "PUT", body: { requestId: "r1", providers: [provider] } });
       expect(settings.status).toBe(200);
+      expect(JSON.stringify(settings.body)).not.toContain(provider.token);
+      const mirrored = await api("/api/task-providers/mirror?providerId=board");
+      expect(mirrored.status).toBe(200);
+      expect(mirrored.body.provider).toMatchObject({ id: "board", kind: "todolist", baseUrl: provider.baseUrl, token: provider.token, enabled: true, defaultPriority: "P2" });
+      expect((await api("/api/task-providers/mirror?providerId=missing")).status).toBe(404);
+      expect((await api("/api/task-providers/mirror?extra=1")).status).toBe(400);
+      expect((await api("/api/task-providers/mirror?providerId=")).status).toBe(400);
       const run = await api("/api/task-providers/task/run?providerId=board&id=T-0120");
       expect(run.status).toBe(200);
       expect(run.body.providerId).toBe("board");
@@ -428,6 +436,7 @@ describe("task providers", () => {
       // Owner only.
       await hub.store.db.run("UPDATE users SET role='member' WHERE id='owner'");
       expect((await api("/api/task-providers/task/run?providerId=board&id=T-0120")).status).toBe(403);
+      expect((await api("/api/task-providers/mirror?providerId=board")).status).toBe(403);
       expect((await api("/api/task-providers/task/action", { method: "POST", body: { providerId: "board", id: "T-0120", action: { type: "answer", text: "ok" } } })).status).toBe(403);
       expect((await api("/api/task-providers/task/attachment?providerId=board&id=T-0120&attachmentId=9")).status).toBe(403);
       expect((await api("/api/task-providers/task/attachment", { method: "POST", body: { providerId: "board", id: "T-0120", name: "a.txt", data: "eA==" } })).status).toBe(403);

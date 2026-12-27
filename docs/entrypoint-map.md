@@ -4048,10 +4048,11 @@ Run focused tests before wider validation:
 - Collaboration: `tests/bus-handler.test.ts`, `tests/bus.test.ts`,
   `tests/gateway-bus.test.ts` and `tests/host-cli-bot-messages.test.ts`.
 - Task providers (`@` device/project dispatch, the external task board,
-  opt-in main-list task group, task conversation actions, editing, comments and
-  attachments):
-  `tests/task-providers.test.ts`, `client/e2e/task-board.spec.ts`,
-  `client/e2e/task-conversation.spec.ts`; see `docs/task-providers.md`.
+  opt-in main-list task group, task conversation actions, editing, comments,
+  attachments, and the device-local direct provider for unpaired/offline use):
+  `tests/task-providers.test.ts`, `tests/local-task-provider.test.ts`,
+  `client/e2e/task-board.spec.ts`, `client/e2e/task-conversation.spec.ts`,
+  `client/e2e/local-task-board.spec.ts`; see `docs/task-providers.md`.
 - Signed client asset bundles (Android and Electron desktop hot update):
   `scripts/pack-client-assets.node-test.mjs`, `client/tests/client-assets.test.ts`,
   `client/electron/tests/client-assets.test.mjs`, `client/electron/tests/assets.test.mjs`;

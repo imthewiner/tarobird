@@ -929,7 +929,7 @@ function MePane({ hosts, activeHost, selectHost, open, openPluginContribution, t
         </h2>
         <ul className="mh-group">
           <Cell icon={<FolderIcon />} label={t('文件中心')} disabled={!activeHost} onClick={() => open('files')} />
-          {taskBoardAvailable && <Cell icon={<ListTodo size={20}/>} label={t('外部任务')} description={t('查看关联看板的任务状态与进度')} disabled={!activeHost} onClick={() => open('tasks')} />}
+          {taskBoardAvailable && <Cell icon={<ListTodo size={20}/>} label={t('外部任务')} description={t('查看关联看板的任务状态与进度')} onClick={() => open('tasks')} />}
           <Cell settingsEntry="capabilities" icon={<PlugIcon />} label={t('Skills 与 MCP')} disabled={!activeHost} onClick={() => open('capabilities')} />
           <Cell icon={<CalendarClock />} label={t('定时任务')} disabled={!activeHost} onClick={() => open('schedules')} />
           <Cell settingsEntry="operations" icon={<ActivityIcon />} label={t('运行状态')} disabled={!activeHost} onClick={() => open('operations')} />

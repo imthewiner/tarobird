@@ -1,10 +1,10 @@
-import type { HubConnection } from "./connection.js";
+import type { TaskTransport } from "./task-transport.js";
 import {
   taskDispatchResultSchema, taskProviderActionSchema, taskProviderAttachmentDeleteResultSchema,
   taskProviderAttachmentDownloadSchema, taskProviderAttachmentUploadResultSchema, taskProviderCatalogSchema,
-  taskProviderTaskDetailResponseSchema, taskProviderTaskRunResponseSchema, taskProviderTasksSchema, taskTitleMaxLength,
+  taskProviderMirrorSchema, taskProviderTaskDetailResponseSchema, taskProviderTaskRunResponseSchema, taskProviderTasksSchema, taskTitleMaxLength,
   type TaskDispatchInput, type TaskDispatchResult, type TaskProviderAction, type TaskProviderAttachmentDownload,
-  type TaskProviderAttachmentUploadResult, type TaskProviderCatalog, type TaskProviderTaskDetailResponse,
+  type TaskProviderAttachmentUploadResult, type TaskProviderCatalog, type TaskProviderMirror, type TaskProviderTaskDetailResponse,
   type TaskProviderTaskRunResponse, type TaskProviderTasks, type TaskProviderTasksQuery, type TaskTarget,
 } from "../../src/client-protocol/task-providers.js";
 
@@ -12,11 +12,11 @@ import {
  * hundred projects), so one catalog serves many keystrokes. */
 export const TASK_CATALOG_TTL_MS = 5 * 60_000;
 
-export async function loadTaskCatalog(connection: HubConnection, signal: AbortSignal, refresh = false): Promise<TaskProviderCatalog> {
+export async function loadTaskCatalog(connection: TaskTransport, signal: AbortSignal, refresh = false): Promise<TaskProviderCatalog> {
   return taskProviderCatalogSchema.parse(await connection.http(`/api/task-providers${refresh ? "?refresh=1" : ""}`, { signal }));
 }
 
-export async function dispatchTask(connection: HubConnection, input: TaskDispatchInput, signal: AbortSignal): Promise<TaskDispatchResult> {
+export async function dispatchTask(connection: TaskTransport, input: TaskDispatchInput, signal: AbortSignal): Promise<TaskDispatchResult> {
   return taskDispatchResultSchema.parse(await connection.http("/api/task-providers/dispatch", {
     method: "POST",
     signal,
@@ -24,7 +24,11 @@ export async function dispatchTask(connection: HubConnection, input: TaskDispatc
   }));
 }
 
-export async function loadProviderTasks(connection: HubConnection, query: TaskProviderTasksQuery, signal: AbortSignal): Promise<TaskProviderTasks> {
+export async function mirrorTaskProvider(connection: TaskTransport, providerId: string, signal: AbortSignal): Promise<TaskProviderMirror> {
+  return taskProviderMirrorSchema.parse(await connection.http(`/api/task-providers/mirror?${new URLSearchParams({ providerId }).toString()}`, { signal }));
+}
+
+export async function loadProviderTasks(connection: TaskTransport, query: TaskProviderTasksQuery, signal: AbortSignal): Promise<TaskProviderTasks> {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== "") params.set(key, String(value));
@@ -33,18 +37,18 @@ export async function loadProviderTasks(connection: HubConnection, query: TaskPr
   return taskProviderTasksSchema.parse(await connection.http(`/api/task-providers/tasks${queryString ? `?${queryString}` : ""}`, { signal }));
 }
 
-export async function loadProviderTaskDetail(connection: HubConnection, providerId: string, id: string, signal: AbortSignal): Promise<TaskProviderTaskDetailResponse> {
+export async function loadProviderTaskDetail(connection: TaskTransport, providerId: string, id: string, signal: AbortSignal): Promise<TaskProviderTaskDetailResponse> {
   const params = new URLSearchParams({ providerId, id });
   return taskProviderTaskDetailResponseSchema.parse(await connection.http(`/api/task-providers/task?${params.toString()}`, { signal }));
 }
 
-export async function loadProviderTaskRun(connection: HubConnection, providerId: string | undefined, id: string, signal: AbortSignal): Promise<TaskProviderTaskRunResponse> {
+export async function loadProviderTaskRun(connection: TaskTransport, providerId: string | undefined, id: string, signal: AbortSignal): Promise<TaskProviderTaskRunResponse> {
   const params = new URLSearchParams({ id });
   if (providerId) params.set("providerId", providerId);
   return taskProviderTaskRunResponseSchema.parse(await connection.http(`/api/task-providers/task/run?${params.toString()}`, { signal }));
 }
 
-export async function sendProviderTaskAction(connection: HubConnection, providerId: string | undefined, id: string, action: TaskProviderAction, signal: AbortSignal): Promise<TaskProviderTaskDetailResponse> {
+export async function sendProviderTaskAction(connection: TaskTransport, providerId: string | undefined, id: string, action: TaskProviderAction, signal: AbortSignal): Promise<TaskProviderTaskDetailResponse> {
   const parsed = taskProviderActionSchema.parse(action);
   return taskProviderTaskDetailResponseSchema.parse(await connection.http("/api/task-providers/task/action", {
     method: "POST",
@@ -53,7 +57,7 @@ export async function sendProviderTaskAction(connection: HubConnection, provider
   }));
 }
 
-export async function uploadProviderTaskAttachment(connection: HubConnection, providerId: string | undefined, id: string, input: { name: string; mime?: string; data: string }, signal: AbortSignal): Promise<TaskProviderAttachmentUploadResult> {
+export async function uploadProviderTaskAttachment(connection: TaskTransport, providerId: string | undefined, id: string, input: { name: string; mime?: string; data: string }, signal: AbortSignal): Promise<TaskProviderAttachmentUploadResult> {
   return taskProviderAttachmentUploadResultSchema.parse(await connection.http("/api/task-providers/task/attachment", {
     method: "POST",
     signal,
@@ -61,13 +65,13 @@ export async function uploadProviderTaskAttachment(connection: HubConnection, pr
   }));
 }
 
-export async function downloadProviderTaskAttachment(connection: HubConnection, providerId: string | undefined, id: string, attachmentId: string, signal: AbortSignal): Promise<TaskProviderAttachmentDownload> {
+export async function downloadProviderTaskAttachment(connection: TaskTransport, providerId: string | undefined, id: string, attachmentId: string, signal: AbortSignal): Promise<TaskProviderAttachmentDownload> {
   const params = new URLSearchParams({ id, attachmentId });
   if (providerId) params.set("providerId", providerId);
   return taskProviderAttachmentDownloadSchema.parse(await connection.http(`/api/task-providers/task/attachment?${params.toString()}`, { signal }));
 }
 
-export async function deleteProviderTaskAttachment(connection: HubConnection, providerId: string | undefined, id: string, attachmentId: string, signal: AbortSignal): Promise<void> {
+export async function deleteProviderTaskAttachment(connection: TaskTransport, providerId: string | undefined, id: string, attachmentId: string, signal: AbortSignal): Promise<void> {
   const params = new URLSearchParams({ id, attachmentId });
   if (providerId) params.set("providerId", providerId);
   taskProviderAttachmentDeleteResultSchema.parse(await connection.http(`/api/task-providers/task/attachment?${params.toString()}`, { method: "DELETE", signal }));

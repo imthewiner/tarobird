@@ -7,8 +7,9 @@ import type {
   TaskProviderCatalog, TaskProviderEvent, TaskProviderTask, TaskProviderTaskDetail,
   TaskProviderTaskDetailResponse, TaskProviderTasks,
 } from "../../src/client-protocol/task-providers.js";
-import type { HubConnection } from "./connection.js";
+import type { TaskTransport } from "./task-transport.js";
 import { CreationDialog } from "./CreationDialog.js";
+import { TaskProviderSettings } from "./TaskProviderSettings.js";
 import { t, useLocale } from "./i18n.js";
 import { durationText, eventActionLabel, runStatusLabel, statusLabel, taskErrorText, taskMatchesQuery, taskTimeText as timeText } from "./task-board-common.js";
 import { dispatchTask, fileToBase64, loadProviderTaskDetail, loadProviderTasks, loadTaskCatalog, sendProviderTaskAction, uploadProviderTaskAttachment } from "./task-providers.js";
@@ -38,13 +39,15 @@ function cycleLabel(value: string): string {
   }
 }
 
-export function TaskBoardPanel({ connection, close, actionsAvailable = false, attachmentsAvailable = false, controlAvailable = false, onOpenTask }: {
-  connection: HubConnection;
+export function TaskBoardPanel({ connection, close, actionsAvailable = false, attachmentsAvailable = false, controlAvailable = false, localProvider = false, onOpenTask, onLocalProviderSaved }: {
+  connection: TaskTransport;
   close: () => void;
   actionsAvailable?: boolean;
   attachmentsAvailable?: boolean;
   controlAvailable?: boolean;
+  localProvider?: boolean;
   onOpenTask?: (selection: { providerId: string; taskId: string }) => void;
+  onLocalProviderSaved?: () => void;
 }) {
   const locale = useLocale();
   const online = useSyncExternalStore(
@@ -358,11 +361,16 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
         {activeError && <p className="task-board-error" role="alert"><AlertTriangle size={15} aria-hidden="true"/>{activeError}</p>}
         {visibilityError && <p className="task-board-error" role="alert"><AlertTriangle size={15} aria-hidden="true"/>{visibilityError}</p>}
         {createNotice && <p className="task-board-notice" role="status">{createNotice}</p>}
-        {showSetupHint && <div className="task-board-empty">
+        {showSetupHint && (localProvider ? <div className="task-board-empty task-board-local-setup">
+          <span className="task-board-empty-icon"><Inbox size={26} aria-hidden="true"/></span>
+          <strong>{t("配置本机直连任务源")}</strong>
+          <p>{t("在未连接主机时，也可以在这台设备上直接连接外部任务看板。")}</p>
+          <TaskProviderSettings connection={connection} online scope="local" onSaved={() => { onLocalProviderSaved?.(); }}/>
+        </div> : <div className="task-board-empty">
           <span className="task-board-empty-icon"><Inbox size={26} aria-hidden="true"/></span>
           <strong>{t("尚未配置任务源")}</strong>
           <p>{t("请在设置 → 任务源中添加看板地址与访问令牌。")}</p>
-        </div>}
+        </div>)}
         {!catalog && !catalogError && online && <p className="task-board-loading" role="status"><LoaderCircle size={16} className="spin" aria-hidden="true"/>{t("正在读取任务源…")}</p>}
         {showUnreachable && <div className="task-board-empty">
           <span className="task-board-empty-icon"><AlertTriangle size={26} aria-hidden="true"/></span>

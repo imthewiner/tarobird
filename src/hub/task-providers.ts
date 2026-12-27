@@ -7,13 +7,13 @@ import {
   taskProviderAttachmentQuerySchema, taskProviderAttachmentSchema, taskProviderAttachmentUploadResultSchema,
   taskProviderAttachmentUploadSchema, taskProviderEventSchema, taskProviderPendingSchema, taskProviderRunDetailSchema,
   taskProviderSettingsUpdateSchema, taskProviderTaskDetailResponseSchema, taskProviderTaskDetailSchema,
-  taskProviderTaskQuerySchema, taskProviderTaskRunQuerySchema, taskProviderTaskRunResponseSchema,
+  taskProviderMirrorSchema, taskProviderTaskQuerySchema, taskProviderTaskRunQuerySchema, taskProviderTaskRunResponseSchema,
   taskProviderTaskSchema, taskProviderTaskStatsSchema, taskProviderTasksQuerySchema,
   taskProviderTasksSchema, taskProviderTranscriptPartSchema, taskTranscriptMaxBytes, taskTranscriptMaxParts,
   type TaskDispatchInput, type TaskDispatchResult, type TaskProviderAction, type TaskProviderAttachment,
   type TaskProviderAttachmentDownload, type TaskProviderAttachmentQuery, type TaskProviderAttachmentUpload,
   type TaskProviderAttachmentUploadResult, type TaskProviderCatalog,
-  type TaskProviderConfig, type TaskProviderEvent, type TaskProviderFormAnswer, type TaskProviderPending,
+  type TaskProviderConfig, type TaskProviderEvent, type TaskProviderFormAnswer, type TaskProviderMirror, type TaskProviderPending,
   type TaskProviderQuestionField, type TaskProviderQuestionOption, type TaskProviderRun,
   type TaskProviderRunDetail, type TaskProviderSettingsUpdate, type TaskProviderSummary, type TaskProviderTask,
   type TaskProviderTaskDetail, type TaskProviderTaskDetailResponse, type TaskProviderTaskQuery,
@@ -624,6 +624,26 @@ export class HubTaskProviders {
     const result = await adapters[provider.kind].listTargets(provider, signal);
     this.cache = { providerId: provider.id, at: Date.now(), ...result };
     return result;
+  }
+
+  /** Export one provider (including its token) for an explicit owner-device
+   * save-to-device action. Normal settings reads and responses never include
+   * tokens; this route exists only so a device can keep using the board while
+   * the Host is disconnected. */
+  async mirror(providerId?: string): Promise<TaskProviderMirror> {
+    const stored = await this.read();
+    const provider = providerId
+      ? stored.providers.find(candidate => candidate.id === providerId)
+      : stored.providers.find(candidate => candidate.enabled);
+    if (!provider) throw new HubError("task_provider_not_found", 404);
+    if (!provider.enabled) throw new HubError("task_provider_disabled", 409);
+    return taskProviderMirrorSchema.parse({
+      provider: {
+        id: provider.id, kind: provider.kind, name: provider.name, baseUrl: provider.baseUrl,
+        token: provider.token, enabled: provider.enabled, defaultPriority: provider.defaultPriority,
+      },
+      fetchedAt: Date.now(),
+    });
   }
 
   /** The catalog the composer's `@` menu reads. Only enabled providers answer. */

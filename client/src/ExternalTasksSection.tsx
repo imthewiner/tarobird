@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronRight, Folder, ListTodo, LoaderCircle, Monitor, RefreshCw } from "lucide-react";
 import type { TaskProviderTask, TaskProviderTasks } from "../../src/client-protocol/task-providers.js";
-import type { HubConnection } from "./connection.js";
+import type { TaskTransport } from "./task-transport.js";
 import { formatRowTime } from "./conversation-inbox.js";
 import { HubHttpError } from "./http-error.js";
 import { t, useLocale } from "./i18n.js";
@@ -18,7 +18,7 @@ const LIST_POLL_MS = 15_000;
  * It is separate from native conversation rows and never joins native unread,
  * pin or archive state. */
 export function ExternalTasksSection({ connection, enabled, online, visible = true, selected, onOpen, onOpenBoard, refreshToken = 0, variant = "sidebar" }: {
-  connection: HubConnection;
+  connection: TaskTransport;
   enabled: boolean;
   online: boolean;
   visible?: boolean;

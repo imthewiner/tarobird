@@ -6,8 +6,9 @@ plugin, because the plugin contribution surface has no composer-level mention
 candidates or send hooks, the native mobile client does not run plugin engines,
 and reviewed plugin HTML is limited to pinned built-ins. For the same reason the
 external task board and the opt-in external task conversation view are built
-into the App: they need the existing Host task-provider credentials and must
-work on desktop and phone without an installed plugin.
+into the App: they use either the Host task-provider credentials or a
+device-local direct provider, and must work on desktop and phone without an
+installed plugin.
 
 ## Shape
 
@@ -21,8 +22,9 @@ work on desktop and phone without an installed plugin.
   `SERVER_CAPABILITIES` for dispatch, `tasks.providers.tasks.v1` for the
   read-only board view, `tasks.providers.actions.v1` for task runs and owner
   actions, `tasks.providers.control.v1` for extended task editing /
-  hidden-task listing and `tasks.providers.attachments.v1` for task attachment
-  list, upload, download and delete. The client only renders the mention menu,
+  hidden-task listing, `tasks.providers.attachments.v1` for task attachment
+  list, upload, download and delete, and `tasks.providers.mirror.v1` for the
+  explicit owner-only save-to-device export. The client only renders the mention menu,
   the dispatch chip, the settings group and the external-task entry when the
   connected Host has the matching capability. Older Hosts without
   `tasks.providers.actions.v1` keep the existing board and can still open a
@@ -38,6 +40,9 @@ work on desktop and phone without an installed plugin.
 | Host service | `src/hub/task-providers.ts` |
 | Host routes | `src/hub/server.ts` |
 | Client catalog, matching, dispatch, task reads | `client/src/task-providers.ts` |
+| Transport contract shared by Host and device-local sources | `client/src/task-transport.ts` |
+| Device-local direct provider and response cache | `client/src/local-task-provider.ts` |
+| Unpaired-screen local provider entry | `client/src/LocalTasksEntry.tsx` |
 | Composer menu, chip, send interception | `client/src/App.tsx` |
 | Natural-language proposals and confirmation panel | `client/src/task-providers.ts`, `client/src/TaskArrangementPanel.tsx` |
 | Provider settings | `client/src/TaskProviderSettings.tsx` |
@@ -51,7 +56,7 @@ work on desktop and phone without an installed plugin.
 | Main-list host wiring | `client/src/App.tsx`, `client/src/HostApp.tsx` |
 | Preference persistence | `client/src/storage.ts`, `client/src/host-registry.ts`, `client/src/PreferencesPanel.tsx` |
 | Dispatch styles | `client/src/task-dispatch.css` |
-| Tests | `tests/task-providers.test.ts`, `client/e2e/task-conversation.spec.ts`, `client/e2e/task-board.spec.ts` |
+| Tests | `tests/task-providers.test.ts`, `tests/local-task-provider.test.ts`, `client/e2e/task-conversation.spec.ts`, `client/e2e/task-board.spec.ts`, `client/e2e/local-task-board.spec.ts` |
 
 ## Routes (owner only)
 
@@ -61,6 +66,10 @@ work on desktop and phone without an installed plugin.
 - `GET|PUT /api/task-providers/settings` — provider records without tokens.
   A `PUT` that omits `token` keeps the stored one, so the App never has to
   round-trip a secret.
+- `GET /api/task-providers/mirror?providerId=` — owner-only explicit export of
+  one enabled provider including its stored token, used only when the owner
+  clicks “保存到本机” to copy a Host task source onto that device for
+  Host-independent use. Normal settings reads still omit tokens.
 - `POST /api/task-providers/dispatch` — one task. The request carries a
   `requestId`; the Host keeps a receipt for it, so a retry after a dropped
   response returns the first task instead of creating a duplicate, and the same
@@ -101,6 +110,35 @@ work on desktop and phone without an installed plugin.
 Provider records live in `<stateDir>/task-providers.json` (mode `0600`, atomic
 replace, guarded by a file mutex). Receipts are capped at 32 entries.
 
+## Device-local direct provider (Host-independent)
+
+A phone or desktop can also store one task provider on the device itself.
+When configured, it takes precedence over the Host-proxied provider, so the
+external-task group in the main list, the task board, task conversations,
+`@` dispatch and `/task` continue to work while the Host is disconnected or
+before any Host is paired. Settings → **本机直连任务源** configures it even
+without a Host connection; the unpaired/pairing screen also exposes an
+外部任务 button that opens the same setup/board. Saving a local provider turns
+on `showExternalTasks` for that device. An owner already using a Host task
+source can copy it in one click with “保存到本机” in Settings → 任务源; that
+calls the explicit mirror route above and stores the same provider on the
+device.
+
+The device-local provider talks directly to the todolist wire API with the
+same normalization, receipts and error mapping as the Host adapter, and saves
+the configuration in local storage (`tarobird.localTaskProvider.v1`) and
+receipts in `tarobird.localTaskProvider.receipts.v1` on that device. Its token
+is therefore stored on the device rather than only in the Host state file;
+Host-managed provider tokens still never leave the Host. The local transport
+uses the same `TaskTransport` surface and `/api/task-providers*` route shapes,
+supports catalog, dispatch, task list/detail/run, actions and attachments, and
+keeps bounded read snapshots (catalog, task list, task detail, run) in the
+`tarobird-local-task-cache` IndexedDB database. When the board is unreachable,
+those cached reads remain visible with their original `fetchedAt` time and the
+catalog marks the provider unreachable; writes still fail with
+`task_provider_unreachable`/`task_provider_timeout` until the board is
+reachable again (there is no offline write queue).
+
 The external task board reads only; publishing continues to use `@` or `/task`
 in a direct chat. Tasks are rendered as status-railed cards with priority,
 device/project metadata, tags and an inline progress line, and the detail view
@@ -117,10 +155,13 @@ The device preference `showExternalTasks` controls an opt-in `外部任务` grou
 the desktop sidebar and the phone Messages inbox. It defaults to off and is
 stored with the other device preferences; turning it off removes the group
 immediately while leaving the task board panel and its mobile entry intact.
-The group is shown only for an owner, while online, when the Host advertises
-`tasks.providers.tasks.v1`, and when the task source answers. It loads at most
-50 tasks from the first enabled provider, sorts them by latest run/update time,
-polls every 15 seconds and pauses while the page or workspace is hidden. Sidebar
+For a Host provider the group is shown only for an owner, while online, when
+the Host advertises `tasks.providers.tasks.v1`, and when the task source answers.
+A configured device-local provider is independent of Host ownership and
+connection state and remains available in the main list while the Host is
+offline. The group loads at most 50 tasks from the first enabled provider,
+sorts them by latest run/update time, polls every 15 seconds and pauses while
+the page or workspace is hidden. Sidebar
 search and unread filters hide the group for that view instead of showing a
 partial or misleading list.
 
@@ -235,6 +276,9 @@ recipient/mention meaning.
   comment, hide/unhide, status transitions, reopen, attachments); board
   administration endpoints such as user, worker, device/project or bot CRUD
   are deliberately not proxied yet.
+- The device-local provider stores its token on the device and keeps one local
+  provider record per device. Reads fall back to cached snapshots when the
+  board is unreachable; writes are not queued offline.
 - The main-list group intentionally hides during sidebar search and unread
   filters rather than participating in native conversation filtering.
 - Transcript rendering is bounded to the normalized 400 parts / 200 KB; older

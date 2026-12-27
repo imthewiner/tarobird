@@ -3030,6 +3030,16 @@ export class HubServer {
         const update = taskProviderSettingsUpdateSchema.parse(await this.jsonBody(req, 64 * 1024));
         await reply(200, await this.taskProviders.update(update)); return;
       }
+      if (route === "/api/task-providers/mirror") {
+        if (req.method !== "GET") throw new HubError("method_not_allowed", 405);
+        await requireOwner();
+        // Only an explicit provider id may select the export; the default is
+        // the first enabled provider, matching task list/detail defaults.
+        const allowed = new Set(["providerId"]);
+        if ([...url.searchParams.keys()].some(key => !allowed.has(key))) throw new HubError("invalid_query", 400);
+        if (url.searchParams.has("providerId") && !url.searchParams.get("providerId")) throw new HubError("invalid_query", 400);
+        await reply(200, await this.taskProviders.mirror(url.searchParams.get("providerId") ?? undefined)); return;
+      }
       if (route === "/api/task-providers/dispatch") {
         if (req.method !== "POST") throw new HubError("method_not_allowed", 405);
         await requireOwner();

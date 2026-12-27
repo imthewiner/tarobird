@@ -11,6 +11,9 @@ export const TASK_PROVIDERS_ACTIONS_CAPABILITY = "tasks.providers.actions.v1";
 export const TASK_PROVIDERS_ATTACHMENTS_CAPABILITY = "tasks.providers.attachments.v1";
 /** The Host accepts extended task editing and hidden-task listing. */
 export const TASK_PROVIDERS_CONTROL_CAPABILITY = "tasks.providers.control.v1";
+/** The Host can hand an owner device one configured provider (including its
+ * token) so the device can keep using the board directly while disconnected. */
+export const TASK_PROVIDERS_MIRROR_CAPABILITY = "tasks.providers.mirror.v1";
 export const taskTranscriptMaxParts = 400;
 export const taskTranscriptMaxBytes = 200 * 1024;
 export const taskAttachmentMaxBytes = 20 * 1024 * 1024;
@@ -74,6 +77,14 @@ export const taskProviderSettingsSchema = z.object({
   providers: z.array(taskProviderSummarySchema),
 });
 export type TaskProviderSettingsState = z.infer<typeof taskProviderSettingsSchema>;
+
+/** Owner-only export used when explicitly saving a Host provider to this
+ * device for Host-independent use. Normal settings reads never include tokens. */
+export const taskProviderMirrorSchema = z.object({
+  provider: taskProviderWriteSchema.nullable(),
+  fetchedAt: z.number(),
+});
+export type TaskProviderMirror = z.infer<typeof taskProviderMirrorSchema>;
 
 export const taskTargetKindSchema = z.enum(["device", "project"]);
 export type TaskTargetKind = z.infer<typeof taskTargetKindSchema>;

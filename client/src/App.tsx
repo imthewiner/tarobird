@@ -94,6 +94,8 @@ import type { SwarmMember } from "../../src/client-protocol/engine-tasks.js";
 import { useComposerSize } from "./useComposerSize.js";
 import { ComposerSuggestions } from "./ComposerSuggestions.js";
 import { dispatchTask, loadTaskCatalog, matchTaskTargets, proposeTaskDrafts, TASK_CATALOG_TTL_MS, taskTargetLabel } from "./task-providers.js";
+import { getLocalTaskProviderSnapshot, localTaskProviderConnection, subscribeLocalTaskProvider } from "./local-task-provider.js";
+import type { TaskTransport } from "./task-transport.js";
 import { TaskArrangementPanel, type TaskArrangement } from "./TaskArrangementPanel.js";
 import type { TaskProviderCatalog, TaskTarget } from "../../src/client-protocol/task-providers.js";
 import { useBackAction } from "./back-navigation.js";
@@ -902,17 +904,24 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   const taskBusy = useRef(false);
   const taskRequestId = useRef<string | undefined>(undefined);
   const taskLoadedAt = useRef(0);
+  const taskCatalogSeq = useRef(0);
+  const localTaskProvider = useSyncExternalStore(subscribeLocalTaskProvider, getLocalTaskProviderSnapshot, getLocalTaskProviderSnapshot);
+  const localTaskConfigured = localTaskProvider.configured;
+  const taskBackendKey = localTaskConfigured ? `local:${localTaskProvider.revision}` : `host:${connection.identity.hubPublicKey}`;
   const taskProvidersAvailable = !!state.taskProvidersAvailable && state.user?.role === "owner";
-  const taskBoardAvailable = taskProvidersAvailable && !!state.taskProviderTasksAvailable;
-  const taskActionsAvailable = taskBoardAvailable && !!state.taskProviderActionsAvailable;
-  const taskAttachmentsAvailable = taskActionsAvailable && !!state.taskProviderAttachmentsAvailable;
-  const taskControlAvailable = taskActionsAvailable && !!state.taskProviderControlAvailable;
+  const taskBackendAvailable = localTaskConfigured || taskProvidersAvailable;
+  const taskTransport: TaskTransport = localTaskConfigured ? localTaskProviderConnection : connection;
+  const taskBoardAvailable = localTaskConfigured || taskProvidersAvailable && !!state.taskProviderTasksAvailable;
+  const taskPanelAvailable = taskBoardAvailable || state.status !== "online";
+  const taskActionsAvailable = localTaskConfigured || taskBoardAvailable && !!state.taskProviderActionsAvailable;
+  const taskAttachmentsAvailable = taskActionsAvailable && (localTaskConfigured || !!state.taskProviderAttachmentsAvailable);
+  const taskControlAvailable = taskActionsAvailable && (localTaskConfigured || !!state.taskProviderControlAvailable);
   const [selectedExternalTask, setSelectedExternalTask] = useState<ExternalTaskSelection>();
   const [externalTaskFromBoard, setExternalTaskFromBoard] = useState(false);
   const [externalTaskRevision, setExternalTaskRevision] = useState(0);
-  const externalTasksOnline = state.status === "online";
-  const externalTasksEnabled = preferences.showExternalTasks === true && taskBoardAvailable && state.user?.role === "owner";
-  const activeExternalTask = taskBoardAvailable && state.user?.role === "owner" && (externalTasksEnabled || externalTaskFromBoard) ? selectedExternalTask : undefined;
+  const externalTasksOnline = localTaskConfigured || state.status === "online";
+  const externalTasksEnabled = preferences.showExternalTasks === true && taskBoardAvailable && (localTaskConfigured || state.user?.role === "owner");
+  const activeExternalTask = taskBoardAvailable && (localTaskConfigured || state.user?.role === "owner") && (externalTasksEnabled || externalTaskFromBoard) ? selectedExternalTask : undefined;
   useEffect(() => {
     if (!taskBoardAvailable && selectedExternalTask) { setSelectedExternalTask(undefined); setExternalTaskFromBoard(false); }
     else if (!externalTasksEnabled && !externalTaskFromBoard && selectedExternalTask) setSelectedExternalTask(undefined);
@@ -942,7 +951,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   const externalTasksNode = (variant: "sidebar" | "mobile") => {
     const shown = variant === "mobile" ? visible && phone && sidebar : visible;
     return shown && externalTasksEnabled
-      ? <ExternalTasksSection connection={connection} enabled={externalTasksEnabled} online={externalTasksOnline} visible={shown}
+      ? <ExternalTasksSection connection={taskTransport} enabled={externalTasksEnabled} online={externalTasksOnline} visible={shown}
         selected={selectedExternalTask} onOpen={openExternalTask} onOpenBoard={() => setTaskBoardOpen(true)}
         refreshToken={externalTaskRevision} variant={variant}/>
       : undefined;
@@ -952,16 +961,30 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     ? externalTasksNode("mobile")
     : undefined;
   const loadTaskTargets = (refresh = false) => {
-    if (!taskProvidersAvailable || state.status !== "online") return;
+    if (!taskBackendAvailable || (!localTaskConfigured && state.status !== "online")) return;
+    const seq = ++taskCatalogSeq.current;
     taskLoadedAt.current = Date.now();
-    void loadTaskCatalog(connection, AbortSignal.timeout(10_000), refresh).then(setTaskCatalog)
-      .catch(() => setTaskCatalog(previous => previous ?? { providers: [], devices: [], projects: [], targetProviderId: null, fetchedAt: 0 }));
+    void loadTaskCatalog(taskTransport, AbortSignal.timeout(10_000), refresh).then(next => {
+      if (seq === taskCatalogSeq.current) setTaskCatalog(next);
+    }).catch(() => {
+      if (seq === taskCatalogSeq.current) setTaskCatalog(previous => previous ?? { providers: [], devices: [], projects: [], targetProviderId: null, fetchedAt: 0 });
+    });
   };
+  useEffect(() => {
+    taskCatalogSeq.current += 1;
+    taskLoadedAt.current = 0;
+    taskRequestId.current = undefined;
+    setTaskCatalog(undefined);
+    setPendingTask(undefined);
+    setTaskNotice(undefined);
+    setSelectedExternalTask(undefined);
+    setExternalTaskFromBoard(false);
+  }, [taskBackendKey]);
   // One catalog serves many keystrokes; refetch only when it could be stale.
   useEffect(() => {
-    if (taskProvidersAvailable && state.status === "online" && Date.now() - taskLoadedAt.current > TASK_CATALOG_TTL_MS) loadTaskTargets();
-  }, [taskProvidersAvailable, state.status, connection]);
-  const taskMentionAvailable = taskProvidersAvailable && !!taskCatalog?.targetProviderId;
+    if (taskBackendAvailable && (localTaskConfigured || state.status === "online") && Date.now() - taskLoadedAt.current > TASK_CATALOG_TTL_MS) loadTaskTargets();
+  }, [taskBackendKey, taskBackendAvailable, localTaskConfigured, state.status]);
+  const taskMentionAvailable = taskBackendAvailable && !!taskCatalog?.targetProviderId;
   const taskMention = taskMentionAvailable ? /(?:^|[\s，。！？、（(]|[\p{Script=Han}])[@＠]([^\s@＠]*)$/u.exec(draft) : null;
   const taskMentionQuery = taskMention?.[1] ?? "";
   const taskMatches = useMemo(() => taskCatalog ? matchTaskTargets(taskCatalog, taskMentionQuery, pendingTask?.device?.slug) : undefined, [taskCatalog, taskMentionQuery, pendingTask?.device?.slug]);
@@ -990,7 +1013,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     // instead of creating a second one.
     const requestId = taskRequestId.current ??= `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
     try {
-      const result = await dispatchTask(connection, {
+      const result = await dispatchTask(taskTransport, {
         providerId: pendingTask.providerId,
         title,
         requestId,
@@ -1008,6 +1031,11 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   const [taskArrangementBusy, setTaskArrangementBusy] = useState(false);
   const [taskArrangementError, setTaskArrangementError] = useState<string>();
   const taskArrangementRequest = useRef<{ signature: string; requestId: string } | undefined>(undefined);
+  useEffect(() => {
+    taskArrangementRequest.current = undefined;
+    setTaskArrangement(undefined);
+    setTaskArrangementError(undefined);
+  }, [taskBackendKey]);
   const taskArrangementOptions = useMemo(
     () => taskArrangement && taskCatalog ? proposeTaskDrafts(taskCatalog, taskArrangement.description, { extraText: taskArrangement.note, limit: 3 }) : [],
     [taskArrangement, taskCatalog],
@@ -1035,7 +1063,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     taskArrangementRequest.current = { signature, requestId };
     setTaskArrangementBusy(true); setTaskArrangementError(undefined);
     try {
-      const result = await dispatchTask(connection, {
+      const result = await dispatchTask(taskTransport, {
         providerId, title: option.title, body, requestId,
         ...(option.device ? { device: option.device.slug } : {}),
         ...(option.project ? { project: option.project.slug } : {}),
@@ -1895,7 +1923,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     // A picked task target changes what this draft is: it is posted to the task
     // board, never to the conversation.
     if (pendingTask) { await dispatchPendingTask(); return; }
-    const taskRequest = taskProvidersAvailable && state.status === "online" && current?.type === "direct"
+    const taskRequest = taskBackendAvailable && (localTaskConfigured || state.status === "online") && current?.type === "direct"
       ? /^\/(?:task|安排任务)(?:\s+([\s\S]+))?$/u.exec(draft.trim()) : null;
     if (taskRequest) {
       if (files.length) throw new Error(t("安排任务时不能附带附件。"));
@@ -1904,7 +1932,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
       if (!description) throw new Error(t("请用一句话描述任务，例如：/task 修复登录问题。"));
       let catalog = taskCatalog;
       if (!catalog?.targetProviderId) {
-        try { catalog = await loadTaskCatalog(connection, AbortSignal.timeout(10_000), true); setTaskCatalog(catalog); }
+        try { catalog = await loadTaskCatalog(taskTransport, AbortSignal.timeout(10_000), true); setTaskCatalog(catalog); }
         catch { throw new Error(t("无法读取任务目标，请检查任务源连接后重试。")); }
       }
       if (!catalog?.targetProviderId) throw new Error(t("请先在设置中配置可用的任务源。"));
@@ -2938,7 +2966,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     ["group", Users, t("新建群组"), t("多个 Bot 同群，按话题分开讨论"), () => shell ? shell.create("group") : setNewChat({ kind: "group", ...(activeBot ? { botId: activeBot.id } : {}) })],
     ...(shell?.createTeamwork ? [["teamwork", Workflow, t("新建 Team work"), t("多个 Bot 按流程接力完成任务"), shell.createTeamwork] as const] : []),
     ["schedule", CalendarClock, t("新建定时任务"), t("让 Bot 按计划自动完成工作"), () => shell ? shell.create("schedule") : setScheduledTasks("create")],
-  ] as const).map(([kind, Icon, label, detail, run]) => <button key={kind} aria-labelledby={`${menuId}-create-${kind}`} aria-describedby={`${menuId}-create-${kind}-detail`} disabled={kind === "teamwork" && (paneBusy || shell?.adhdBlocked)} onClick={run}><Icon size={16}/><span className="desktop-menu-text"><span id={`${menuId}-create-${kind}`}>{label}</span><small id={`${menuId}-create-${kind}-detail`}>{detail}</small></span></button>)}</DesktopMenu></div>{shell?.controls}<form className="search-box sidebar-find" onSubmit={(event) => search(event, true, findText)}><Search size={16}/><input ref={findInput} aria-label={t("查找会话或搜索消息")} placeholder={t("查找会话或搜索消息…")} maxLength={256} value={findText} onChange={(e) => { setFindText(e.target.value); if (!(e.nativeEvent as InputEvent).isComposing) setFindQuery(e.target.value); }} onCompositionEnd={(e) => setFindQuery(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Escape" && findText && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); setFindText(""); setFindQuery(""); } }}/>{findText ? <button type="button" className="icon-button" aria-label={t("清除查找")} title={t("清除查找")} onClick={() => { setFindText(""); setFindQuery(""); findInput.current?.focus(); }}><X size={14}/></button> : <kbd>↵</kbd>}</form>{findText.trim() && <button type="button" className="sidebar-message-search" aria-label={t("搜索历史消息")} onClick={(event) => search(event, true, findText)}><Search size={16} aria-hidden="true"/><span><b>{t("搜索历史消息")}</b>{shell && <small>{t("仅当前主机：{0}", shell.host.name)}</small>}</span><kbd aria-hidden="true">↵</kbd></button>}<SidebarLayoutSwitch value={preferences.sidebarLayout} change={sidebarLayout => setPreferences({ ...preferences, sidebarLayout })} adhd={shell?.openAdhd ? { open: shell.openAdhd, disabled: paneBusy || shell.adhdBlocked, reason: paneBusy || shell.adhdBlocked ? t("请先完成各对话的发送、上传或录音。") : undefined } : undefined}/><SidebarUnreadFilter filter={shell ? shell.inboxFilter : localInboxFilter} unreadCount={shell ? shell.unreadCount : localUnreadCount} pendingCount={shell ? shell.pendingCount : localPendingCount} workingCount={shell ? shell.workingCount : localWorkingCount} change={shell ? shell.changeInboxFilter : changeLocalInboxFilter}/>{shell ? shell.navigation({ conversations, bots: navigationBots, selected, pins, globalPins, activity }, findQuery, sidebarExternalTasks) : <><FolderListOptions hosts={standaloneSidebarHosts} defaultConnection={connection} visible={visible} scope={preferences.sidebarLayout} options={standaloneSidebarOptions}><ConversationList showDisconnectedBots={preferences.showDisconnectedBots} layout={preferences.sidebarLayout} inboxFilter={localInboxFilter} retainedConversationId={localInboxFilter ? localRetainedOpen : undefined} openBot={openStandaloneBot} connection={connection} newChat={newStandaloneDirectChat} filtered={!!findQuery.trim()} conversations={findQuery.trim() ? conversationsMatching(conversations, navigationBots, findQuery, hostName) : conversations} bots={navigationBots} selected={selected} pins={pins} globalPins={globalPins} activity={activity} select={selectStandaloneChat}/></FolderListOptions></>}<WorkspaceFooter hostName={hostName} status={state.status} userId={state.user?.id} archivedCount={archivedChats.length} menuId={`${menuId}-workspace`} menuOpen={menu === "workspace"} trigger={workspaceTrigger} toggleMenu={() => toggleMenu("workspace")} closeMenu={closeMenu} openAdhd={shell?.openAdhd} adhdBlocked={paneBusy || shell?.adhdBlocked} manageHosts={shell?.manageHosts} addHost={shell?.addHost} hosts={shell?.hostSwitch?.hosts.map(host => ({ id: host.id, name: host.name, status: host.connection?.state.status ?? "offline", current: host.id === shell.host.id }))} selectHost={shell?.hostSwitch ? id => { closeMenu(); if (id !== shell.host.id) shell.hostSwitch!.select(id); } : undefined} resourcesAvailable={desktopResourcesAvailable} taskBoardAvailable={taskBoardAvailable} open={tool => {
+  ] as const).map(([kind, Icon, label, detail, run]) => <button key={kind} aria-labelledby={`${menuId}-create-${kind}`} aria-describedby={`${menuId}-create-${kind}-detail`} disabled={kind === "teamwork" && (paneBusy || shell?.adhdBlocked)} onClick={run}><Icon size={16}/><span className="desktop-menu-text"><span id={`${menuId}-create-${kind}`}>{label}</span><small id={`${menuId}-create-${kind}-detail`}>{detail}</small></span></button>)}</DesktopMenu></div>{shell?.controls}<form className="search-box sidebar-find" onSubmit={(event) => search(event, true, findText)}><Search size={16}/><input ref={findInput} aria-label={t("查找会话或搜索消息")} placeholder={t("查找会话或搜索消息…")} maxLength={256} value={findText} onChange={(e) => { setFindText(e.target.value); if (!(e.nativeEvent as InputEvent).isComposing) setFindQuery(e.target.value); }} onCompositionEnd={(e) => setFindQuery(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Escape" && findText && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); setFindText(""); setFindQuery(""); } }}/>{findText ? <button type="button" className="icon-button" aria-label={t("清除查找")} title={t("清除查找")} onClick={() => { setFindText(""); setFindQuery(""); findInput.current?.focus(); }}><X size={14}/></button> : <kbd>↵</kbd>}</form>{findText.trim() && <button type="button" className="sidebar-message-search" aria-label={t("搜索历史消息")} onClick={(event) => search(event, true, findText)}><Search size={16} aria-hidden="true"/><span><b>{t("搜索历史消息")}</b>{shell && <small>{t("仅当前主机：{0}", shell.host.name)}</small>}</span><kbd aria-hidden="true">↵</kbd></button>}<SidebarLayoutSwitch value={preferences.sidebarLayout} change={sidebarLayout => setPreferences({ ...preferences, sidebarLayout })} adhd={shell?.openAdhd ? { open: shell.openAdhd, disabled: paneBusy || shell.adhdBlocked, reason: paneBusy || shell.adhdBlocked ? t("请先完成各对话的发送、上传或录音。") : undefined } : undefined}/><SidebarUnreadFilter filter={shell ? shell.inboxFilter : localInboxFilter} unreadCount={shell ? shell.unreadCount : localUnreadCount} pendingCount={shell ? shell.pendingCount : localPendingCount} workingCount={shell ? shell.workingCount : localWorkingCount} change={shell ? shell.changeInboxFilter : changeLocalInboxFilter}/>{shell ? shell.navigation({ conversations, bots: navigationBots, selected, pins, globalPins, activity }, findQuery, sidebarExternalTasks) : <><FolderListOptions hosts={standaloneSidebarHosts} defaultConnection={connection} visible={visible} scope={preferences.sidebarLayout} options={standaloneSidebarOptions}><ConversationList showDisconnectedBots={preferences.showDisconnectedBots} layout={preferences.sidebarLayout} inboxFilter={localInboxFilter} retainedConversationId={localInboxFilter ? localRetainedOpen : undefined} openBot={openStandaloneBot} connection={connection} newChat={newStandaloneDirectChat} filtered={!!findQuery.trim()} conversations={findQuery.trim() ? conversationsMatching(conversations, navigationBots, findQuery, hostName) : conversations} bots={navigationBots} selected={selected} pins={pins} globalPins={globalPins} activity={activity} select={selectStandaloneChat}/></FolderListOptions></>}<WorkspaceFooter hostName={hostName} status={state.status} userId={state.user?.id} archivedCount={archivedChats.length} menuId={`${menuId}-workspace`} menuOpen={menu === "workspace"} trigger={workspaceTrigger} toggleMenu={() => toggleMenu("workspace")} closeMenu={closeMenu} openAdhd={shell?.openAdhd} adhdBlocked={paneBusy || shell?.adhdBlocked} manageHosts={shell?.manageHosts} addHost={shell?.addHost} hosts={shell?.hostSwitch?.hosts.map(host => ({ id: host.id, name: host.name, status: host.connection?.state.status ?? "offline", current: host.id === shell.host.id }))} selectHost={shell?.hostSwitch ? id => { closeMenu(); if (id !== shell.host.id) shell.hostSwitch!.select(id); } : undefined} resourcesAvailable={desktopResourcesAvailable} taskBoardAvailable={taskPanelAvailable} open={tool => {
       if (tool === "profile" || tool === "settings" || tool === "connection" || tool === "screen") { setSettingsFromMenu(false); setSettingsSection(tool === "connection" || tool === "screen" ? tool : "general"); setSettings(true); }
       else if (tool === "files") setFileCenter(true);
       else if (tool === "tasks") setTaskBoardOpen(true);
@@ -2958,20 +2986,20 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     selectHost={(hostId) => shell?.mobileSelect(hostId, { kind: "home" })}
     open={(kind) => { if (kind === "plugins") setPluginsOpen(true); else if (kind === "settings" || kind === "notifications" || kind === "devices" || kind === "connection" || kind === "screen") { setSettingsFromMenu(false); setSettingsSection(kind === "notifications" ? "notifications" : kind === "devices" ? "devices" : kind === "connection" ? "connection" : kind === "screen" ? "screen" : "general"); setSettings(true); } else if (kind === "files") setFileCenter(true); else if (kind === "tasks") setTaskBoardOpen(true); else if (kind === "capabilities") { setDetailBot(undefined); setCapabilities(true); } else if (kind === "schedules") setScheduledTasks("list"); else if (kind === "operations") setOperations(true); else if (kind === "resources") setResourcesOpen(true); else if (kind === "archives") setArchives(true); else if (kind === "hosts") shell?.manageHosts(); }}
     openPluginContribution={pluginRuntimeAvailable ? openPluginContribution : undefined}
-    taskBoardAvailable={taskBoardAvailable}
+    taskBoardAvailable={taskPanelAvailable}
     externalTasks={phone && mobileTab === "messages" ? mobileExternalTasks : undefined}
     searchHistory={(text, hostId) => { if (shell && hostId && hostId !== shell.host.id) { shell.mobileSelect(hostId, { kind: "search-history", query: text }); return; } setSearchConversation(undefined); setQuery(text); setSearchBot(""); setSearchFrom(""); setSearchTo(""); setSearchFiles(false); setSidebar(false); setFocusTarget(undefined); historySearch.start(new URLSearchParams({ q: text }).toString(), ""); }}/></Suspense>}
   {activeExternalTask ? <main ref={attachmentDrop.ref} className="conversation-main external-task-main">
     <ExternalTaskConversation
-      key={`${connection.identity.hubPublicKey}:${activeExternalTask.providerId}:${activeExternalTask.taskId}`}
-      connection={connection}
+      key={`${taskBackendKey}:${activeExternalTask.providerId}:${activeExternalTask.taskId}`}
+      connection={taskTransport}
       providerId={activeExternalTask.providerId}
       taskId={activeExternalTask.taskId}
       actionsAvailable={taskActionsAvailable}
       attachmentsAvailable={taskAttachmentsAvailable}
       controlAvailable={taskControlAvailable}
       online={externalTasksOnline}
-      readOnly={connection.isReadOnly}
+      readOnly={localTaskConfigured ? false : connection.isReadOnly}
       visible={visible && (!phone || !sidebar)}
       phone={phone}
       onBack={closeExternalTask}
@@ -3209,7 +3237,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     }
     setCapabilityHelp(undefined); setCapabilities(false); setSidebar(false); closeSearch(); setFocusTarget(undefined); if (!phone) pendingComposerFocus.current = conversation.id;
   }}/> }
-  {taskBoardOpen && taskBoardAvailable && <TaskBoardPanel connection={connection} close={() => setTaskBoardOpen(false)} actionsAvailable={taskActionsAvailable} attachmentsAvailable={taskAttachmentsAvailable} controlAvailable={taskControlAvailable} onOpenTask={openExternalTaskFromBoard}/>}
+  {taskBoardOpen && taskPanelAvailable && <TaskBoardPanel key={`task-board:${taskBackendKey}`} connection={localTaskConfigured || !taskBoardAvailable ? localTaskProviderConnection : connection} localProvider={localTaskConfigured || !taskBoardAvailable} close={() => setTaskBoardOpen(false)} actionsAvailable={taskActionsAvailable} attachmentsAvailable={taskAttachmentsAvailable} controlAvailable={taskControlAvailable} onOpenTask={openExternalTaskFromBoard} onLocalProviderSaved={() => { if (preferences.showExternalTasks !== true) setPreferences({ ...preferences, showExternalTasks: true }); }}/>}
   {operations && <OperationsPanel connection={connection} initialBot={operationBot} initialView={operationBot?.view} close={() => { setOperations(false); setOperationBot(undefined); }}/> }
   {resourcesOpen && !pane && (
     phone

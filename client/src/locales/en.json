@@ -8502,5 +8502,17 @@
   "移除附件：{0}": "Remove attachment: {0}",
   "创建中…": "Creating…",
   "创建并上传附件": "Create and upload",
-  "创建任务": "Create task"
+  "创建任务": "Create task",
+  "本机直连任务源": "On-device direct task source",
+  "不依赖主机连接：看板地址与令牌保存在这台设备上，未连接主机时也能查看、发布和操作任务。": "Works without a Host connection: the board URL and token are stored on this device, so you can view, publish and act on tasks while the Host is disconnected.",
+  "任务源与令牌只保存在这台设备上，仅用于本机直连看板。": "The task source and token are stored only on this device and are used only to reach the board directly.",
+  "配置本机直连任务源": "Configure an on-device direct task source",
+  "在未连接主机时，也可以在这台设备上直接连接外部任务看板。": "Connect this device directly to an external task board even while the Host is not connected.",
+  "默认关闭。开启后，外部任务会作为独立分组出现在桌面和手机主列表，点击进入任务会话查看进度、审核或继续任务。支持主机任务源或本机直连任务源。": "Off by default. When enabled, external tasks appear as a separate group in the desktop and phone main lists; open one to view progress, review or continue it. Works with a Host task source or an on-device direct task source.",
+  "配置本机外部任务": "Set up on-device external tasks",
+  "已保存到本机，未连接主机时也可使用。": "Saved to this device. It also works while the Host is disconnected.",
+  "保存到本机失败，请稍后重试。": "Could not save to this device. Try again later.",
+  "将主机任务源与令牌保存到这台设备，未连接主机时也可查看和操作任务。": "Save the Host task source and token on this device so you can view and act on tasks while the Host is disconnected.",
+  "保存到本机": "Save to this device",
+  "任务源保存在这台主机上，正常设置不会回传令牌；可点“保存到本机”把任务源复制到这台设备供离线使用。发布任务需要你是主机主人。": "The task source is stored on this Host; normal settings never send the token back. Use \"Save to this device\" to copy it to this device for offline use. Publishing tasks requires being the Host owner."
 }
