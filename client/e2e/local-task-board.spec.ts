@@ -190,7 +190,9 @@ test("unpaired desktop and phone clients can configure, list and publish tasks d
     }
   } finally {
     await hub.close();
-    await new Promise<void>(resolve => board.server.close(() => resolve()));
+    const closed = new Promise<void>(resolve => board.server.close(() => resolve()));
+    board.server.closeAllConnections();
+    await closed;
     await rm(root, { recursive: true, force: true });
   }
 });
