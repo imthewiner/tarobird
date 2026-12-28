@@ -24,8 +24,9 @@ export async function dispatchTask(connection: TaskTransport, input: TaskDispatc
   }));
 }
 
-export async function mirrorTaskProvider(connection: TaskTransport, providerId: string, signal: AbortSignal): Promise<TaskProviderMirror> {
-  return taskProviderMirrorSchema.parse(await connection.http(`/api/task-providers/mirror?${new URLSearchParams({ providerId }).toString()}`, { signal }));
+export async function mirrorTaskProvider(connection: TaskTransport, providerId: string | undefined, signal: AbortSignal): Promise<TaskProviderMirror> {
+  const query = providerId ? `?${new URLSearchParams({ providerId }).toString()}` : "";
+  return taskProviderMirrorSchema.parse(await connection.http(`/api/task-providers/mirror${query}`, { signal }));
 }
 
 export async function loadProviderTasks(connection: TaskTransport, query: TaskProviderTasksQuery, signal: AbortSignal): Promise<TaskProviderTasks> {

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  localTaskProviderConnection, localTaskRequest, resetLocalTaskProviderForTests, saveLocalTaskProviderFromHost,
+  getLocalTaskProviderSnapshot, localTaskProviderConnection, localTaskRequest, resetLocalTaskProviderForTests,
+  saveLocalTaskProviderAutoFromHost, saveLocalTaskProviderFromHost,
 } from "../client/src/local-task-provider.js";
+import { autoMirrorHostTaskProvider, shouldAutoMirrorHostTaskProvider } from "../client/src/host-task-mirror.js";
 import type { TaskProviderCatalog, TaskProviderSettingsState, TaskProviderTaskRunResponse, TaskProviderTasks } from "../src/client-protocol/task-providers.js";
 
 const now = "2026-12-27T08:00:00.000Z";
@@ -94,6 +96,54 @@ describe("device-local task provider", () => {
     const tasks = await localTaskRequest<TaskProviderTasks>("/api/task-providers/tasks");
     expect(tasks.providerId).toBe("host-board");
     expect(tasks.tasks[0]).toMatchObject({ id: "T-0133", priority: "P2" });
+  });
+
+  it("auto-mirrors a Host provider for offline use without overwriting explicit device settings", async () => {
+    stubBoard();
+    const hostProvider = { id: "host-board", kind: "todolist" as const, name: "主机任务源", baseUrl: "https://board.test/", token: "board-token", enabled: true, defaultPriority: "P1" as const };
+    expect(await saveLocalTaskProviderAutoFromHost("hub-a", hostProvider)).toBe(true);
+    expect(getLocalTaskProviderSnapshot()).toMatchObject({ configured: true, origin: "host", hostKey: "hub-a" });
+    const revision = getLocalTaskProviderSnapshot().revision;
+    expect(await saveLocalTaskProviderAutoFromHost("hub-a", hostProvider)).toBe(false);
+    expect(getLocalTaskProviderSnapshot().revision).toBe(revision);
+    expect(await saveLocalTaskProviderAutoFromHost("hub-a", { ...hostProvider, name: "改名后的任务源", defaultPriority: "P2" })).toBe(true);
+    expect(getLocalTaskProviderSnapshot().revision).toBeGreaterThan(revision);
+    const tasks = await localTaskRequest<TaskProviderTasks>("/api/task-providers/tasks?status=all&limit=50");
+    expect(tasks.providerId).toBe("host-board");
+
+    await saveLocalTaskProviderFromHost({ id: "manual", kind: "todolist", name: "本机任务源", baseUrl: "https://board.test/", token: "board-token", enabled: true, defaultPriority: "P2" });
+    expect(getLocalTaskProviderSnapshot()).toMatchObject({ configured: true, origin: "device" });
+    expect(await saveLocalTaskProviderAutoFromHost("hub-a", hostProvider)).toBe(false);
+    const settings = await localTaskRequest<TaskProviderSettingsState>("/api/task-providers/settings");
+    expect(settings.providers[0]?.id).toBe("manual");
+  });
+
+  it("mirrors the active Host provider only for an owner with external tasks enabled", async () => {
+    stubBoard();
+    const local = getLocalTaskProviderSnapshot();
+    const input = { online: true, owner: true, showExternalTasks: true, providersAvailable: true, mirrorAvailable: true, local };
+    expect(shouldAutoMirrorHostTaskProvider(input)).toBe(true);
+    expect(shouldAutoMirrorHostTaskProvider({ ...input, online: false })).toBe(false);
+    expect(shouldAutoMirrorHostTaskProvider({ ...input, owner: false })).toBe(false);
+    expect(shouldAutoMirrorHostTaskProvider({ ...input, showExternalTasks: false })).toBe(false);
+    expect(shouldAutoMirrorHostTaskProvider({ ...input, mirrorAvailable: false })).toBe(false);
+
+    const routes: string[] = [];
+    const connection = {
+      state: { status: "online" },
+      subscribe: () => () => undefined,
+      http: async <T = unknown>(route: string): Promise<T> => {
+        routes.push(route);
+        return {
+          provider: { id: "host-board", kind: "todolist", name: "主机任务源", baseUrl: "https://board.test/", token: "board-token", enabled: true, defaultPriority: "P2" },
+          fetchedAt: Date.now(),
+        } as T;
+      },
+    };
+    expect(await autoMirrorHostTaskProvider(connection, "hub-a", input, AbortSignal.timeout(1000))).toBe(true);
+    expect(routes).toEqual(["/api/task-providers/mirror"]);
+    expect(getLocalTaskProviderSnapshot()).toMatchObject({ configured: true, origin: "host", hostKey: "hub-a" });
+    await new Promise(resolve => setTimeout(resolve, 0));
   });
 
   it("reads the catalog, creates tasks idempotently and normalizes task views", async () => {

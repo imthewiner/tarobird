@@ -52,7 +52,7 @@ import { recordedRunChanges } from "./DiffViewerTrigger.js";
 import { RunChangesEntryContext } from "./run-changes-entry.js";
 import { useFilesChangesSeen } from "./use-files-changes-seen.js";
 import { TurnStopContext, useTurnStop } from "./use-turn-stop.js";
-import { timeoutSignal } from "./abort-signals.js";
+import { anySignal, timeoutSignal } from "./abort-signals.js";
 import { DisconnectedBotsSwitch, SidebarLayoutSwitch, SidebarUnreadFilter } from "./SidebarLayoutSwitch.js";
 import { assertMessageTextSize } from "./message-validation.js";
 import { Sidebar } from "./Sidebar.js";
@@ -95,6 +95,7 @@ import { useComposerSize } from "./useComposerSize.js";
 import { ComposerSuggestions } from "./ComposerSuggestions.js";
 import { dispatchTask, loadTaskCatalog, matchTaskTargets, proposeTaskDrafts, TASK_CATALOG_TTL_MS, taskTargetLabel } from "./task-providers.js";
 import { getLocalTaskProviderSnapshot, localTaskProviderConnection, subscribeLocalTaskProvider } from "./local-task-provider.js";
+import { autoMirrorHostTaskProvider, shouldAutoMirrorHostTaskProvider } from "./host-task-mirror.js";
 import type { TaskTransport } from "./task-transport.js";
 import { TaskArrangementPanel, type TaskArrangement } from "./TaskArrangementPanel.js";
 import type { TaskProviderCatalog, TaskTarget } from "../../src/client-protocol/task-providers.js";
@@ -905,23 +906,57 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   const taskRequestId = useRef<string | undefined>(undefined);
   const taskLoadedAt = useRef(0);
   const taskCatalogSeq = useRef(0);
+  const hostTaskMirrorAttempt = useRef<string | undefined>(undefined);
+  const [hostTaskProviderRevision, setHostTaskProviderRevision] = useState(0);
   const localTaskProvider = useSyncExternalStore(subscribeLocalTaskProvider, getLocalTaskProviderSnapshot, getLocalTaskProviderSnapshot);
   const localTaskConfigured = localTaskProvider.configured;
-  const taskBackendKey = localTaskConfigured ? `local:${localTaskProvider.revision}` : `host:${connection.identity.hubPublicKey}`;
-  const taskProvidersAvailable = !!state.taskProvidersAvailable && state.user?.role === "owner";
-  const taskBackendAvailable = localTaskConfigured || taskProvidersAvailable;
-  const taskTransport: TaskTransport = localTaskConfigured ? localTaskProviderConnection : connection;
-  const taskBoardAvailable = localTaskConfigured || taskProvidersAvailable && !!state.taskProviderTasksAvailable;
+  const localTaskManual = localTaskConfigured && localTaskProvider.origin !== "host";
+  const localTaskMirrored = localTaskConfigured && localTaskProvider.origin === "host";
+  const hostTaskOwner = state.user?.role === "owner";
+  const taskProvidersAvailable = !!state.taskProvidersAvailable && hostTaskOwner;
+  const hostTaskReady = taskProvidersAvailable && state.status === "online";
+  const hostTaskBoardAvailable = hostTaskReady && !!state.taskProviderTasksAvailable;
+  // An automatic Host copy is only the offline fallback; while the Host itself
+  // can serve the board, its proxied transport stays authoritative (older
+  // Electron shells may not allow direct task-provider requests).
+  const localTaskFallback = localTaskManual || (localTaskMirrored && !hostTaskBoardAvailable);
+  const taskBackendKey = localTaskFallback ? `local:${localTaskProvider.revision}` : `host:${connection.identity.hubPublicKey}`;
+  const taskBackendAvailable = localTaskFallback || hostTaskReady;
+  const taskTransport: TaskTransport = localTaskFallback ? localTaskProviderConnection : connection;
+  const taskBoardAvailable = localTaskFallback || hostTaskBoardAvailable;
   const taskPanelAvailable = taskBoardAvailable || state.status !== "online";
-  const taskActionsAvailable = localTaskConfigured || taskBoardAvailable && !!state.taskProviderActionsAvailable;
-  const taskAttachmentsAvailable = taskActionsAvailable && (localTaskConfigured || !!state.taskProviderAttachmentsAvailable);
-  const taskControlAvailable = taskActionsAvailable && (localTaskConfigured || !!state.taskProviderControlAvailable);
+  const taskActionsAvailable = localTaskFallback || taskBoardAvailable && !!state.taskProviderActionsAvailable;
+  const taskAttachmentsAvailable = taskActionsAvailable && (localTaskFallback || !!state.taskProviderAttachmentsAvailable);
+  const taskControlAvailable = taskActionsAvailable && (localTaskFallback || !!state.taskProviderControlAvailable);
   const [selectedExternalTask, setSelectedExternalTask] = useState<ExternalTaskSelection>();
   const [externalTaskFromBoard, setExternalTaskFromBoard] = useState(false);
   const [externalTaskRevision, setExternalTaskRevision] = useState(0);
-  const externalTasksOnline = localTaskConfigured || state.status === "online";
-  const externalTasksEnabled = preferences.showExternalTasks === true && taskBoardAvailable && (localTaskConfigured || state.user?.role === "owner");
-  const activeExternalTask = taskBoardAvailable && (localTaskConfigured || state.user?.role === "owner") && (externalTasksEnabled || externalTaskFromBoard) ? selectedExternalTask : undefined;
+  const externalTasksOnline = localTaskFallback || state.status === "online";
+  const externalTasksEnabled = preferences.showExternalTasks === true && taskBoardAvailable && (localTaskFallback || hostTaskOwner);
+  const activeExternalTask = taskBoardAvailable && (localTaskFallback || hostTaskOwner) && (externalTasksEnabled || externalTaskFromBoard) ? selectedExternalTask : undefined;
+  const hostTaskMirrorInput = {
+    online: state.status === "online",
+    owner: hostTaskOwner,
+    showExternalTasks: preferences.showExternalTasks === true,
+    providersAvailable: !!state.taskProvidersAvailable,
+    mirrorAvailable: !!state.taskProviderMirrorAvailable,
+    local: localTaskProvider,
+  };
+  useEffect(() => {
+    const hostKey = connection.identity.hubPublicKey;
+    if (!visible || !hostKey || !shouldAutoMirrorHostTaskProvider(hostTaskMirrorInput)) {
+      hostTaskMirrorAttempt.current = undefined;
+      return;
+    }
+    const attemptKey = `${hostKey}|${hostTaskProviderRevision}`;
+    if (hostTaskMirrorAttempt.current === attemptKey) return;
+    hostTaskMirrorAttempt.current = attemptKey;
+    const controller = new AbortController();
+    void autoMirrorHostTaskProvider(connection, hostKey, hostTaskMirrorInput,
+      anySignal([timeoutSignal(15_000), controller.signal])).catch(() => undefined);
+    return () => controller.abort();
+  }, [visible, connection, state.status, state.user?.role, state.taskProvidersAvailable, state.taskProviderMirrorAvailable,
+    preferences.showExternalTasks, localTaskProvider, hostTaskProviderRevision]);
   useEffect(() => {
     if (!taskBoardAvailable && selectedExternalTask) { setSelectedExternalTask(undefined); setExternalTaskFromBoard(false); }
     else if (!externalTasksEnabled && !externalTaskFromBoard && selectedExternalTask) setSelectedExternalTask(undefined);
@@ -961,7 +996,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     ? externalTasksNode("mobile")
     : undefined;
   const loadTaskTargets = (refresh = false) => {
-    if (!taskBackendAvailable || (!localTaskConfigured && state.status !== "online")) return;
+    if (!taskBackendAvailable) return;
     const seq = ++taskCatalogSeq.current;
     taskLoadedAt.current = Date.now();
     void loadTaskCatalog(taskTransport, AbortSignal.timeout(10_000), refresh).then(next => {
@@ -982,7 +1017,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   }, [taskBackendKey]);
   // One catalog serves many keystrokes; refetch only when it could be stale.
   useEffect(() => {
-    if (taskBackendAvailable && (localTaskConfigured || state.status === "online") && Date.now() - taskLoadedAt.current > TASK_CATALOG_TTL_MS) loadTaskTargets();
+    if (taskBackendAvailable && Date.now() - taskLoadedAt.current > TASK_CATALOG_TTL_MS) loadTaskTargets();
   }, [taskBackendKey, taskBackendAvailable, localTaskConfigured, state.status]);
   const taskMentionAvailable = taskBackendAvailable && !!taskCatalog?.targetProviderId;
   const taskMention = taskMentionAvailable ? /(?:^|[\s，。！？、（(]|[\p{Script=Han}])[@＠]([^\s@＠]*)$/u.exec(draft) : null;
@@ -1923,7 +1958,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     // A picked task target changes what this draft is: it is posted to the task
     // board, never to the conversation.
     if (pendingTask) { await dispatchPendingTask(); return; }
-    const taskRequest = taskBackendAvailable && (localTaskConfigured || state.status === "online") && current?.type === "direct"
+    const taskRequest = taskBackendAvailable && current?.type === "direct"
       ? /^\/(?:task|安排任务)(?:\s+([\s\S]+))?$/u.exec(draft.trim()) : null;
     if (taskRequest) {
       if (files.length) throw new Error(t("安排任务时不能附带附件。"));
@@ -2999,7 +3034,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
       attachmentsAvailable={taskAttachmentsAvailable}
       controlAvailable={taskControlAvailable}
       online={externalTasksOnline}
-      readOnly={localTaskConfigured ? false : connection.isReadOnly}
+      readOnly={localTaskFallback ? false : connection.isReadOnly}
       visible={visible && (!phone || !sidebar)}
       phone={phone}
       onBack={closeExternalTask}
@@ -3237,7 +3272,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     }
     setCapabilityHelp(undefined); setCapabilities(false); setSidebar(false); closeSearch(); setFocusTarget(undefined); if (!phone) pendingComposerFocus.current = conversation.id;
   }}/> }
-  {taskBoardOpen && taskPanelAvailable && <TaskBoardPanel key={`task-board:${taskBackendKey}`} connection={localTaskConfigured || !taskBoardAvailable ? localTaskProviderConnection : connection} localProvider={localTaskConfigured || !taskBoardAvailable} close={() => setTaskBoardOpen(false)} actionsAvailable={taskActionsAvailable} attachmentsAvailable={taskAttachmentsAvailable} controlAvailable={taskControlAvailable} onOpenTask={openExternalTaskFromBoard} onLocalProviderSaved={() => { if (preferences.showExternalTasks !== true) setPreferences({ ...preferences, showExternalTasks: true }); }}/>}
+  {taskBoardOpen && taskPanelAvailable && <TaskBoardPanel key={`task-board:${taskBackendKey}`} connection={localTaskFallback || !taskBoardAvailable ? localTaskProviderConnection : connection} localProvider={localTaskFallback || !taskBoardAvailable} close={() => setTaskBoardOpen(false)} actionsAvailable={taskActionsAvailable} attachmentsAvailable={taskAttachmentsAvailable} controlAvailable={taskControlAvailable} onOpenTask={openExternalTaskFromBoard} onLocalProviderSaved={() => { if (preferences.showExternalTasks !== true) setPreferences({ ...preferences, showExternalTasks: true }); }}/>}
   {operations && <OperationsPanel connection={connection} initialBot={operationBot} initialView={operationBot?.view} close={() => { setOperations(false); setOperationBot(undefined); }}/> }
   {resourcesOpen && !pane && (
     phone
@@ -3263,7 +3298,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   }}/>}
     {settings && settingsSection === "connection" && <ConnectionPanel connection={connection} openScreen={pane&&isMobileScreenApp()?undefined:openScreen} close={() => setSettings(false)} returnFocus={settingsFromMenu ? chatMoreTrigger : undefined}/>}
     {settings && settingsSection === "screen" && <ScreenControlPanel connection={connection} openScreen={pane&&isMobileScreenApp()?undefined:openScreen} close={() => setSettings(false)} returnFocus={settingsFromMenu ? chatMoreTrigger : undefined}/>}
-    {settings && settingsSection !== "connection" && settingsSection !== "screen" && <PreferencesPanel returnFocus={settingsFromMenu ? chatMoreTrigger : undefined} openWorkbenchFile={openLocalLibraryFile} onOpenPluginContribution={openPluginContribution} initialSection={settingsSection === "pairing" ? "devices" : settingsSection} initialPairingStep={settingsSection === "pairing" ? 0 : undefined} connection={connection} manageNetwork={shell ? (beforeLeave, hostKey, options) => shell.manageHosts(beforeLeave, hostKey ?? connection.identity.hubPublicKey, options) : undefined} manageConnections={shell?.manageConnections} forget={async () => { if (shell) setSettings(false); await forget(); }} preferences={preferences} update={setPreferences} close={() => setSettings(false)}/>}
+    {settings && settingsSection !== "connection" && settingsSection !== "screen" && <PreferencesPanel returnFocus={settingsFromMenu ? chatMoreTrigger : undefined} openWorkbenchFile={openLocalLibraryFile} onOpenPluginContribution={openPluginContribution} onHostTaskProvidersChanged={() => setHostTaskProviderRevision(value => value + 1)} initialSection={settingsSection === "pairing" ? "devices" : settingsSection} initialPairingStep={settingsSection === "pairing" ? 0 : undefined} connection={connection} manageNetwork={shell ? (beforeLeave, hostKey, options) => shell.manageHosts(beforeLeave, hostKey ?? connection.identity.hubPublicKey, options) : undefined} manageConnections={shell?.manageConnections} forget={async () => { if (shell) setSettings(false); await forget(); }} preferences={preferences} update={setPreferences} close={() => setSettings(false)}/>}
   {/* Keep active turn controls first in the phone menu, including with a draft.
       Idle fallbacks stay below conversation/place actions for runs the tail cannot see. */}
   {turnStop.dialog}

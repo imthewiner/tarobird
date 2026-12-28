@@ -62,8 +62,15 @@ function writeStorage(key: string, value: string | null): void {
   else memoryStorage.set(key, value);
 }
 
-const localConfigSchema = taskProviderConfigSchema.extend({ token: z.string().max(512) }).strict();
+const localConfigSchema = taskProviderConfigSchema.extend({
+  token: z.string().max(512),
+  /** `device` is an explicit local setup; `host` is an automatic copy of the
+   * connected Host's active provider kept for offline use. */
+  origin: z.enum(["device", "host"]).optional(),
+  hostKey: z.string().max(256).optional(),
+}).strict();
 type LocalConfig = z.infer<typeof localConfigSchema>;
+export type LocalTaskProviderOrigin = "device" | "host";
 
 function readConfig(): LocalConfig | undefined {
   const raw = readStorage(CONFIG_KEY);
@@ -100,11 +107,22 @@ let snapshot = { configured: false, revision: 0 };
 const listeners = new Set<() => void>();
 let configRevision = 0;
 
-export type LocalTaskProviderSnapshot = { configured: boolean; revision: number };
+export type LocalTaskProviderSnapshot = {
+  configured: boolean;
+  revision: number;
+  origin?: LocalTaskProviderOrigin;
+  hostKey?: string;
+};
 
 function recomputeSnapshot(notify: boolean): void {
   const config = readConfig();
-  snapshot = { configured: !!config && config.enabled, revision: configRevision };
+  const origin = config ? config.origin ?? "device" : undefined;
+  snapshot = {
+    configured: !!config && config.enabled,
+    revision: configRevision,
+    ...(origin ? { origin } : {}),
+    ...(config?.hostKey ? { hostKey: config.hostKey } : {}),
+  };
   if (notify) for (const listener of [...listeners]) listener();
 }
 
@@ -743,7 +761,7 @@ async function settingsState(probe: boolean): Promise<TaskProviderSettingsState>
   return taskProviderSettingsSchema.parse({ revision: revisionOf(config), providers: [summary] });
 }
 
-async function updateSettings(raw: unknown): Promise<TaskProviderSettingsState> {
+async function updateSettings(raw: unknown, origin: LocalTaskProviderOrigin = "device", hostKey?: string): Promise<TaskProviderSettingsState> {
   const command = taskProviderSettingsUpdateSchema.parse(raw) as TaskProviderSettingsUpdate;
   if (command.providers.length > 1) throw new HubHttpError(400, "invalid_query");
   const existing = readConfig();
@@ -760,19 +778,49 @@ async function updateSettings(raw: unknown): Promise<TaskProviderSettingsState> 
     id: provider.id, kind: provider.kind, name: provider.name, baseUrl: provider.baseUrl,
     token: provider.token ?? (existing?.id === provider.id ? existing.token : ""),
     enabled: provider.enabled, defaultPriority: provider.defaultPriority,
+    origin,
+    ...(origin === "host" && hostKey ? { hostKey } : {}),
   });
   writeStorage(CONFIG_KEY, JSON.stringify(config));
+  lastProbe = undefined;
   configRevision += 1;
   recomputeSnapshot(true);
   return settingsState(true);
 }
 
 /** Explicitly save a Host-provided provider record (including its token) on
- * this device for Host-independent use. This is only called from the owner's
- * "save to this device" action; normal Host settings never include tokens. */
+ * this device for Host-independent use. Normal Host settings never include
+ * tokens; this path records the device as the explicit owner of the copy so
+ * automatic Host sync never overwrites it. */
 export async function saveLocalTaskProviderFromHost(raw: unknown): Promise<TaskProviderSettingsState> {
   const provider = taskProviderWriteSchema.parse(raw);
-  return updateSettings({ requestId: `mirror-${Date.now().toString(36)}`, providers: [provider] });
+  return updateSettings({ requestId: `mirror-${Date.now().toString(36)}`, providers: [provider] }, "device");
+}
+
+/** Keep a connected owner Host's active provider available for offline use.
+ * Explicit device-local settings are never overwritten; an automatic copy is
+ * updated only when the provider content actually changes. */
+export async function saveLocalTaskProviderAutoFromHost(hostKey: string, raw: unknown): Promise<boolean> {
+  if (!hostKey) return false;
+  const provider = taskProviderWriteSchema.parse(raw);
+  const existing = readConfig();
+  if (existing && (existing.origin ?? "device") !== "host") return false;
+  const config = normalizeConfig({
+    id: provider.id, kind: provider.kind, name: provider.name, baseUrl: provider.baseUrl,
+    token: provider.token ?? existing?.token ?? "",
+    enabled: provider.enabled, defaultPriority: provider.defaultPriority,
+    origin: "host", hostKey,
+  });
+  if (existing
+    && existing.id === config.id && existing.kind === config.kind && existing.name === config.name
+    && existing.baseUrl === config.baseUrl && existing.token === config.token
+    && existing.enabled === config.enabled && existing.defaultPriority === config.defaultPriority
+    && existing.origin === "host" && existing.hostKey === config.hostKey) return false;
+  writeStorage(CONFIG_KEY, JSON.stringify(config));
+  lastProbe = undefined;
+  configRevision += 1;
+  recomputeSnapshot(true);
+  return true;
 }
 
 function configuredProviderForRequest(): LocalConfig | undefined {

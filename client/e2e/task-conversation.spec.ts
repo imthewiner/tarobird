@@ -1,5 +1,6 @@
 import { preparePairing } from "./fixtures/pairing-invite.js";
 import { openSettings, closeSettings } from "./fixtures/settings.js";
+import { waitForClientOnline } from "./fixtures/mobile.js";
 import { test, expect, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { randomBytes } from "node:crypto";
@@ -48,7 +49,7 @@ type BoardTask = {
   attachments: BoardAttachment[];
 };
 
-type BoardRequest = { path: string; method: string; body?: Record<string, any> };
+type BoardRequest = { path: string; method: string; body?: Record<string, any>; authorization?: string };
 
 function taskState(overrides: Partial<BoardTask> & { id: string; title: string }): BoardTask {
   return {
@@ -126,13 +127,17 @@ async function startBoard(): Promise<{ server: Server; baseUrl: string; tasks: M
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     response.setHeader("content-type", "application/json");
+    response.setHeader("access-control-allow-origin", "*");
+    response.setHeader("access-control-allow-headers", "Content-Type, Authorization");
+    response.setHeader("access-control-allow-methods", "GET,POST,PATCH,DELETE,OPTIONS");
     const method = request.method ?? "GET";
+    if (method === "OPTIONS") { response.statusCode = 204; response.end(); return; }
     const chunks: Buffer[] = [];
     request.on("data", chunk => chunks.push(chunk));
     request.on("end", () => {
       const raw = Buffer.concat(chunks).toString("utf8");
       const body = raw ? JSON.parse(raw) as Record<string, any> : undefined;
-      const record = () => { requests.push({ path: url.pathname, method, body }); };
+      const record = () => { requests.push({ path: url.pathname, method, body, ...(request.headers.authorization ? { authorization: request.headers.authorization } : {}) }); };
       if (url.pathname === "/api/devices") { response.end(JSON.stringify([{ slug: "local-box", name: "本机", aliases: "local", note: "", local: 1 }])); return; }
       if (url.pathname === "/api/projects") { response.end(JSON.stringify([{ slug: "portal", name: "门户", devices: ["local-box"], aliases: "portal" }])); return; }
       if (url.pathname === "/api/tasks" && method === "GET") {
@@ -308,12 +313,19 @@ async function launch(page: Page) {
   await page.getByRole("button", { name: "配对此设备", exact: true }).click();
   await hub.auth.approve(await page.getByLabel("配对码", { exact: true }).innerText(), "local-owner");
   await page.getByLabel("配对码", { exact: true }).waitFor({ state: "hidden" });
+  let hostClosed = false;
+  const stopHost = async () => {
+    if (hostClosed) return;
+    hostClosed = true;
+    await gateway?.disconnect();
+    await hub.close();
+  };
   return {
     board,
+    stopHost,
     close: async () => {
       await page.close();
-      await gateway?.disconnect();
-      await hub.close();
+      await stopHost();
       await new Promise<void>(resolve => board.server.close(() => resolve()));
       await rm(root, { recursive: true, force: true });
     },
@@ -321,6 +333,7 @@ async function launch(page: Page) {
 }
 
 async function enableExternalTasks(page: Page) {
+  await waitForClientOnline(page);
   await openSettings(page, "general");
   const settings = page.getByRole("dialog", { name: "设置", exact: true });
   const toggle = settings.getByRole("switch", { name: "在主列表中显示外部任务", exact: true });
@@ -452,6 +465,59 @@ test("external tasks opt-in list opens a task conversation and maps every task a
     await page.locator('.external-task-row[data-task-id="T-0124"]').click();
     await expect(view.locator(".etc-tail")).toContainText("回退日志");
     await expect(view.locator(".etc-tail")).toContainText("第二行");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a connected owner device mirrors the Host task source and keeps external tasks usable after the Host disconnects", async ({ page }) => {
+  test.setTimeout(120_000);
+  const harness = await launch(page);
+  try {
+    await enableExternalTasks(page);
+    const section = page.locator(".external-tasks-section");
+    await expect(section.locator(".external-task-row")).toHaveCount(6);
+    await expect.poll(async () => page.evaluate(() => {
+      const raw = localStorage.getItem("tarobird.localTaskProvider.v1");
+      if (!raw) return null;
+      const config = JSON.parse(raw) as Record<string, unknown>;
+      return {
+        id: config.id, baseUrl: config.baseUrl, origin: config.origin, hostKey: config.hostKey,
+        tokenPresent: typeof config.token === "string" && config.token.length > 0,
+      };
+    })).toEqual({
+      id: "board", baseUrl: harness.board.baseUrl, origin: "host", hostKey: expect.any(String), tokenPresent: true,
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await waitForClientOnline(page);
+    await expect(page.locator(".mobile-home")).toBeVisible();
+    await expect(page.locator(".external-tasks-section.is-mobile .external-task-row")).toHaveCount(6);
+    await harness.stopHost();
+    await expect(page.locator(".external-tasks-section.is-mobile")).toBeVisible();
+    await expect(page.locator(".external-tasks-section.is-mobile .external-task-row")).toHaveCount(6);
+
+    await page.locator('.external-task-row[data-task-id="T-0121"]').click();
+    const view = page.locator(".external-task-conversation.is-phone");
+    await expect(view).toBeVisible();
+    await expect(view.locator(".etc-header h1")).toHaveText("待验收：提交并继续");
+    await view.getByLabel("验收答复或备注", { exact: true }).fill("离线验收");
+    await view.getByRole("button", { name: "提交并继续", exact: true }).click();
+    await expectRecorded(harness.board, "/api/tasks/T-0121/answer", "POST", body => body.text === "离线验收");
+    expect(harness.board.requests.some(request => request.path === "/api/tasks/T-0121/answer" && request.authorization === "Bearer board-token")).toBe(true);
+
+    await view.getByRole("button", { name: "返回会话列表", exact: true }).click();
+    await page.locator(".external-tasks-section.is-mobile").getByRole("button", { name: "打开外部任务看板", exact: false }).click();
+    const boardDialog = page.getByRole("dialog", { name: "外部任务", exact: true });
+    await expect(boardDialog).toBeVisible();
+    await boardDialog.getByRole("button", { name: "新建任务", exact: false }).click();
+    const createDialog = page.getByRole("dialog", { name: "新建任务", exact: true });
+    await createDialog.locator('input[name="title"]').fill("离线发布任务");
+    await createDialog.getByRole("button", { name: "创建任务", exact: true }).click();
+    await expectRecorded(harness.board, "/api/tasks", "POST", body => body.title === "离线发布任务");
+    expect(harness.board.requests.some(request => request.method === "POST" && request.path === "/api/tasks" && request.body?.title === "离线发布任务" && request.authorization === "Bearer board-token")).toBe(true);
+    await expect(boardDialog).toContainText("已创建任务");
   } finally {
     await harness.close();
   }

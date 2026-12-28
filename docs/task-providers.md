@@ -24,7 +24,9 @@ installed plugin.
   actions, `tasks.providers.control.v1` for extended task editing /
   hidden-task listing, `tasks.providers.attachments.v1` for task attachment
   list, upload, download and delete, and `tasks.providers.mirror.v1` for the
-  explicit owner-only save-to-device export. The client only renders the mention menu,
+  owner-only export used to keep the active task source on this device for
+  Host-independent use (automatically after external tasks are enabled, or from
+  the explicit “保存到本机” action). The client only renders the mention menu,
   the dispatch chip, the settings group and the external-task entry when the
   connected Host has the matching capability. Older Hosts without
   `tasks.providers.actions.v1` keep the existing board and can still open a
@@ -66,10 +68,12 @@ installed plugin.
 - `GET|PUT /api/task-providers/settings` — provider records without tokens.
   A `PUT` that omits `token` keeps the stored one, so the App never has to
   round-trip a secret.
-- `GET /api/task-providers/mirror?providerId=` — owner-only explicit export of
-  one enabled provider including its stored token, used only when the owner
-  clicks “保存到本机” to copy a Host task source onto that device for
-  Host-independent use. Normal settings reads still omit tokens.
+- `GET /api/task-providers/mirror?providerId=` — owner-only export of one
+  enabled provider (the first enabled provider when `providerId` is omitted)
+  including its stored token. The App uses it automatically on an owner device
+  when `showExternalTasks` is enabled so the main-list group keeps working
+  without the Host, and the settings “保存到本机” action exposes the same copy
+  explicitly. Normal settings reads still omit tokens.
 - `POST /api/task-providers/dispatch` — one task. The request carries a
   `requestId`; the Host keeps a receipt for it, so a retry after a dropped
   response returns the first task instead of creating a duplicate, and the same
@@ -119,10 +123,21 @@ external-task group in the main list, the task board, task conversations,
 before any Host is paired. Settings → **本机直连任务源** configures it even
 without a Host connection; the unpaired/pairing screen also exposes an
 外部任务 button that opens the same setup/board. Saving a local provider turns
-on `showExternalTasks` for that device. An owner already using a Host task
-source can copy it in one click with “保存到本机” in Settings → 任务源; that
-calls the explicit mirror route above and stores the same provider on the
-device.
+on `showExternalTasks` for that device.
+
+When an owner device is connected to a Host that advertises
+`tasks.providers.mirror.v1` and `showExternalTasks` is enabled, the App
+automatically fetches the Host's active provider (including its token) and
+stores it as a Host-origin local copy for offline use. No manual “保存到本机”
+click is needed. An explicit device-local configuration is never overwritten,
+and an auto copy is only refreshed when the Host provider changes. While the
+Host is online and can serve the board, the Host-proxied transport stays
+authoritative and the saved copy is only the fallback after the Host goes
+offline (or when the online Host cannot serve the board). The explicit
+“保存到本机” action remains available in Settings → 任务源 and records the
+device as the owner of the local copy. Hosts older than the mirror capability
+cannot duplicate their token; they must be updated before automatic offline
+use works.
 
 The device-local provider talks directly to the todolist wire API with the
 same normalization, receipts and error mapping as the Host adapter, and saves
@@ -169,7 +184,10 @@ For a Host provider the group is shown only for an owner, while online, when
 the Host advertises `tasks.providers.tasks.v1`, and when the task source answers.
 A configured device-local provider is independent of Host ownership and
 connection state and remains available in the main list while the Host is
-offline. The group loads at most 50 tasks from the first enabled provider,
+offline. An automatic Host-origin copy takes over when the Host disconnects, so
+the same owner device keeps the group without pre-configuring a local source;
+the Host must have been connected once with the mirror capability and external
+tasks enabled so the copy and its token exist. The group loads at most 50 tasks from the first enabled provider,
 sorts them by latest run/update time, polls every 15 seconds and pauses while
 the page or workspace is hidden. Sidebar
 search and unread filters hide the group for that view instead of showing a
