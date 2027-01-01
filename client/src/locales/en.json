@@ -2142,6 +2142,7 @@
   "执行结果尚未确认，请刷新任务列表核对，避免重复创建。": "The result is uncertain. Refresh the task list to check before creating another task.",
   "执行频率": "Frequency",
   "新建定时任务": "New scheduled task",
+  "新建外部任务": "New external task",
   "星期": "Day of the week",
   "暂停任务": "Pause task",
   "暂时无法连接主机，请重试。重试会沿用同一次请求。": "Could not reach the host. Retry will reuse the same request.",

@@ -62,7 +62,7 @@ export type MobileFilter = MobileInboxFilter;
 type BotScope = { hostId: string; botId: string };
 export type MobileInboxState = { query: string; filter: MobileFilter; botScope?: BotScope; botQuery?: string; overview?: boolean };
 export type MobileScrollPositions = Record<MobileTab | 'overview', number>;
-export type MobileCreateKind = 'bot' | 'group' | 'direct' | 'schedule';
+export type MobileCreateKind = 'bot' | 'group' | 'direct' | 'schedule' | 'task';
 export type MobileOpenTarget = 'settings' | 'connection' | 'screen' | 'devices' | 'notifications' | 'files' | 'tasks' | 'capabilities' | 'operations' | 'resources' | 'schedules' | 'hosts' | 'archives' | 'plugins';
 type Locale = ReturnType<typeof useLocale>;
 
@@ -1282,6 +1282,7 @@ function CreateMenu({ hostName, targets, disabled, onCreate }: {
     { kind: 'group', label: t('新建群组'), icon: <UsersIcon size={18} /> },
     { kind: 'bot', label: t('新建 Bot'), icon: <BotIcon size={18} /> },
     { kind: 'schedule', label: t('新建定时任务'), icon: <CalendarClock size={18} /> },
+    { kind: 'task', label: t('新建外部任务'), icon: <ListTodo size={18} /> },
   ];
   const scope = hostName ? t('在 {0} 上新建', hostName) : '';
 

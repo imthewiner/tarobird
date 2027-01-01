@@ -161,11 +161,54 @@ test("external task board lists tracker tasks separately and shows live progress
     const phoneDialog = page.getByRole("dialog", { name: "外部任务", exact: true });
     await expect(phoneDialog).toBeVisible();
     await expect(phoneDialog.locator(".task-board-card")).toHaveCount(2);
+    await phoneDialog.getByRole("button", { name: "关闭外部任务", exact: true }).click();
+    await expect(phoneDialog).toBeHidden();
+
+    // The phone "+" menu opens the new-task form directly when a source is configured.
+    const home = page.locator(".host-workspace:not([hidden]) .mobile-home");
+    await home.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "消息", exact: true }).click();
+    await home.getByRole("button", { name: "新建", exact: true }).click();
+    await home.locator(".mh-create-menu").getByRole("menuitem", { name: "新建外部任务", exact: true }).click();
+    const createBoardDialog = page.getByRole("dialog", { name: "外部任务", exact: true });
+    await expect(createBoardDialog).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "新建任务", exact: true })).toBeVisible();
   } finally {
     await page.close();
     await gateway?.disconnect();
     await hub.close();
     await new Promise<void>(resolve => board.server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("phone new external task menu opens the task source setup when none is configured", async ({ page }) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "task-board-setup-"));
+  const hub = await HubServer.start({ stateDir: root, clientDir: path.resolve("dist") });
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(hub.url);
+    await preparePairing(page, hub);
+    await page.getByRole("button", { name: "配对此设备", exact: true }).click();
+    await hub.auth.approve(await page.getByLabel("配对码", { exact: true }).innerText(), "local-owner");
+    await page.getByLabel("配对码", { exact: true }).waitFor({ state: "hidden" });
+    const home = page.locator(".host-workspace:not([hidden]) .mobile-home");
+    await expect(home).toBeVisible();
+    await home.getByRole("button", { name: "新建", exact: true }).click();
+    await home.locator(".mh-create-menu").getByRole("menuitem", { name: "新建外部任务", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "外部任务", exact: true });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("尚未配置任务源");
+    await expect(dialog.getByRole("button", { name: "添加任务源", exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "新建任务", exact: true })).toHaveCount(0);
+
+    // Saving a source from this setup page continues into the new-task form.
+    await dialog.getByRole("button", { name: "添加任务源", exact: true }).click();
+    await dialog.getByLabel("地址", { exact: true }).fill("http://127.0.0.1:1");
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "新建任务", exact: true })).toBeVisible();
+  } finally {
+    await page.close();
+    await hub.close();
     await rm(root, { recursive: true, force: true });
   }
 });

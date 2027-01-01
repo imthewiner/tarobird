@@ -136,15 +136,18 @@ function TaskTargetField({ id, name, label, placeholder, options, disabled }: {
   </div>;
 }
 
-export function TaskBoardPanel({ connection, close, actionsAvailable = false, attachmentsAvailable = false, controlAvailable = false, localProvider = false, onOpenTask, onLocalProviderSaved }: {
+export function TaskBoardPanel({ connection, close, actionsAvailable = false, attachmentsAvailable = false, controlAvailable = false, localProvider = false, initialIntent, mirrorAvailable = false, onOpenTask, onLocalProviderSaved, onHostProviderSaved }: {
   connection: TaskTransport;
   close: () => void;
   actionsAvailable?: boolean;
   attachmentsAvailable?: boolean;
   controlAvailable?: boolean;
   localProvider?: boolean;
+  initialIntent?: "create";
+  mirrorAvailable?: boolean;
   onOpenTask?: (selection: { providerId: string; taskId: string }) => void;
   onLocalProviderSaved?: () => void;
+  onHostProviderSaved?: () => void;
 }) {
   const locale = useLocale();
   const online = useSyncExternalStore(
@@ -153,6 +156,7 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
     () => connection.state.status === "online",
   );
   const [catalog, setCatalog] = useState<TaskProviderCatalog>();
+  const [catalogRevision, setCatalogRevision] = useState(0);
   const [providerId, setProviderId] = useState<string>();
   const [data, setData] = useState<TaskProviderTasks>();
   const [loading, setLoading] = useState(false);
@@ -176,6 +180,7 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
   const listAbort = useRef<AbortController | undefined>(undefined);
   const detailSeq = useRef(0);
   const detailAbort = useRef<AbortController | undefined>(undefined);
+  const autoCreateHandled = useRef(false);
 
   const providers = useMemo(() => (catalog?.providers ?? []).filter(provider => provider.enabled), [catalog]);
   const selectedProvider = providers.find(provider => provider.id === providerId);
@@ -185,7 +190,7 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
     const controller = new AbortController();
     if (!online) return () => controller.abort();
     setCatalogError("");
-    void loadTaskCatalog(connection, controller.signal)
+    void loadTaskCatalog(connection, controller.signal, catalogRevision > 0)
       .then(next => {
         if (controller.signal.aborted) return;
         setCatalog(next);
@@ -200,7 +205,19 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
         if (!controller.signal.aborted) setCatalogError(taskErrorText(error, "catalog"));
       });
     return () => controller.abort();
-  }, [connection, online]);
+  }, [connection, online, catalogRevision]);
+
+  // "New external task" opens the create form directly when a source exists;
+  // with no configured source the same panel shows the source setup instead.
+  useEffect(() => {
+    if (initialIntent !== "create" || autoCreateHandled.current) return;
+    if (!online || !catalog || !providerId || providers.length === 0) return;
+    autoCreateHandled.current = true;
+    setCreateNotice("");
+    setCreateError("");
+    setCreateFiles([]);
+    setCreateOpen(true);
+  }, [initialIntent, online, catalog, providerId, providers.length]);
 
   const loadTasks = useCallback(async (provider: string, quiet: boolean, includeHidden: boolean) => {
     listAbort.current?.abort();
@@ -463,10 +480,12 @@ export function TaskBoardPanel({ connection, close, actionsAvailable = false, at
           <strong>{t("配置本机直连任务源")}</strong>
           <p>{t("在未连接主机时，也可以在这台设备上直接连接外部任务看板。")}</p>
           <TaskProviderSettings connection={connection} online scope="local" onSaved={() => { onLocalProviderSaved?.(); }}/>
-        </div> : <div className="task-board-empty">
+        </div> : <div className="task-board-empty task-board-local-setup">
           <span className="task-board-empty-icon"><Inbox size={26} aria-hidden="true"/></span>
           <strong>{t("尚未配置任务源")}</strong>
-          <p>{t("请在设置 → 任务源中添加看板地址与访问令牌。")}</p>
+          <TaskProviderSettings connection={connection} online={online} scope="host" mirrorAvailable={mirrorAvailable}
+            onSaved={() => { setCatalogRevision(value => value + 1); onHostProviderSaved?.(); }}
+            onMirrorSaved={() => { onLocalProviderSaved?.(); }}/>
         </div>)}
         {!catalog && !catalogError && online && <p className="task-board-loading" role="status"><LoaderCircle size={16} className="spin" aria-hidden="true"/>{t("正在读取任务源…")}</p>}
         {showUnreachable && <div className="task-board-empty">
